@@ -1,0 +1,625 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Documents;
+using Avalonia.Input.Platform;
+using Avalonia.Media;
+using Avalonia.Threading;
+using ProcessYard.App.Workspace;
+using ProcessYard.Core;
+using ProcessYard.Core.Logs;
+using ProcessYard.Core.Runtime;
+using ProcessYard.Core.Transitions;
+
+namespace ProcessYard.App.Output;
+
+internal sealed class RuntimeOutputPanel : UserControl
+{
+    private const int RefreshIntervalMilliseconds = 250;
+    private const double OutputLineHeight = 18;
+    private const string StdoutLabel = "[Stdout] ";
+    private const string ManagerLabel = "[Manager] ";
+    private static readonly IBrush OutputBackground = new SolidColorBrush(Color.Parse("#101824"));
+    private static readonly IBrush OutputForeground = new SolidColorBrush(Color.Parse("#E4EDF9"));
+    private static readonly IBrush ManagerForeground = new SolidColorBrush(Color.Parse("#9FC5FF"));
+    private static readonly IBrush ErrorForeground = new SolidColorBrush(Color.Parse("#FFB3BC"));
+    private static readonly IBrush OutputSelection = new SolidColorBrush(Color.Parse("#365A86"));
+    private const string ErrorLabel = "[Stderr] ";
+    private readonly Func<string?, Task<OutputView>> _read;
+    private readonly Func<StepObservation[]> _readSteps;
+    private readonly Func<string, Task<string?>> _clearOutput;
+    private readonly Entry _target;
+    private readonly SelectableTextBlock _status = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly HyperlinkButton _openUrl = new() { IsVisible = false };
+
+    private readonly SelectableTextBlock _metadata = new()
+    {
+        TextWrapping = TextWrapping.Wrap, Foreground = ManagerForeground, Margin = new Thickness(12, 8, 12, 0)
+    };
+
+    private readonly SelectableTextBlock _text = new()
+    {
+        FontFamily = FontFamily.Parse("Consolas"),
+        LineHeight = OutputLineHeight,
+        TextWrapping = TextWrapping.NoWrap,
+        Foreground = OutputForeground,
+        SelectionBrush = OutputSelection,
+        SelectionForegroundBrush = Brushes.White,
+        Margin = new Thickness(12, 9)
+    };
+
+    private readonly ScrollViewer _scroll;
+    private readonly ComboBox _source = new();
+
+    private readonly StackPanel _filters = new()
+    {
+        Orientation = Avalonia.Layout.Orientation.Horizontal,
+        Spacing = 7,
+        VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+        Margin = new Thickness(12, 0, 0, 0)
+    };
+
+    private readonly TabControl _outputTabs = new() { IsVisible = false };
+    private readonly Source _logSource = new(null, "Log");
+    private readonly CheckBox _stdout = new() { Content = "stdout", IsChecked = true };
+    private readonly CheckBox _stderr = new() { Content = "stderr", IsChecked = true };
+    private readonly CheckBox _manager = new() { Content = "Manager", IsChecked = true };
+    private readonly Button _follow = new() { Content = "Pause follow" };
+    private readonly Button _clear = new() { Content = "Clear" };
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(RefreshIntervalMilliseconds) };
+    private bool _following = true;
+    private bool _layoutPending;
+    private bool _explicitSource;
+    private bool _explicitConsoleSource;
+    private bool _selectingDefault;
+    private bool _primarySelected;
+    private DateTimeOffset? _observedRunStart;
+    private (string Id, DateTimeOffset StartedAt)? _observedStepStart;
+    private bool _displayedConsole;
+    private long? _displayedRevision;
+    private OutputAnchorLine[] _displayedLines = [];
+    private int _renderVersion;
+
+    private bool _refreshing;
+    private bool _scrollToTail;
+
+    internal RuntimeOutputPanel(RuntimeManager runtime, string id, Entry target) : this(
+        target,
+        () => runtime.Describe(id)?.Steps ?? [],
+        step => Task.FromResult(
+            new OutputView(
+                runtime.Get(id),
+                step is null ? null : runtime.ReadOutput(id, step, limit: OutputReadLimits.MaxStepLines),
+                step is null ? runtime.ReadLog(id, OutputReadLimits.MaxLogLines) : null
+            )
+        ),
+        step => Task.FromResult(runtime.ClearOutput(id, step) ? null : "Output is unavailable.")
+    )
+    {
+    }
+
+    private RuntimeOutputPanel(
+        Entry target,
+        Func<StepObservation[]> readSteps,
+        Func<string?, Task<OutputView>> read,
+        Func<string, Task<string?>> clearOutput)
+    {
+        this._read = read;
+        this._readSteps = readSteps;
+        this._clearOutput = clearOutput;
+        this._target = target;
+        this._scroll = new()
+        {
+            Content = this._text,
+            Background = OutputBackground,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
+        };
+
+        Avalonia.Automation.AutomationProperties.SetName(this._source, "Console output source");
+        DesktopApp.SetCommandHint(
+            this._source,
+            "Choose whose console output to show. Numbered entries are preparation steps. Main run is the application or script."
+        );
+        this.UpdateConsoleSources(allowSourceChanges: true, initializing: true);
+        if (target.WatchLog)
+        {
+            var consoleTab = new TabItem { Header = "Console" };
+            var logTab = new TabItem { Header = "Log" };
+            DesktopApp.SetCommandHint(consoleTab, "Show captured console output for the selected step.");
+            DesktopApp.SetCommandHint(logTab, "Show output from the application's watched log file.");
+            this._outputTabs.Items.Add(consoleTab);
+            this._outputTabs.Items.Add(logTab);
+            this._outputTabs.SelectedIndex = 0;
+            this._outputTabs.IsVisible = true;
+        }
+
+        if (this._source.SelectedIndex < 0)
+        {
+            this._source.SelectedIndex = 0;
+        }
+
+        if (Uri.TryCreate(target.Url, UriKind.Absolute, out var url) && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps) && url.Host.Length > 0)
+        {
+            this._openUrl.Content = target.Name ?? CatalogIds.Local(target.Id);
+            DesktopApp.SetCommandHint(this._openUrl, $"Open {url.AbsoluteUri} in your browser.");
+            Avalonia.Automation.AutomationProperties.SetName(this._openUrl, $"Open {target.Name ?? CatalogIds.Local(target.Id)} in browser");
+            this._openUrl.Click += async (_, _) =>
+            {
+                var step = this.SelectedSource?.StepId;
+                var current = await this._read(step);
+                if (current.Snapshot?.CanOpenUrl != true)
+                {
+                    this._openUrl.IsVisible = false;
+                    await this.RefreshAsync();
+                    return;
+                }
+
+                try
+                {
+                    using var browser = System.Diagnostics.Process.Start(
+                        new System.Diagnostics.ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }
+                    );
+                }
+                catch (System.ComponentModel.Win32Exception exception)
+                {
+                    this._status.Text = exception.Message;
+                }
+            };
+        }
+
+        this._source.SelectionChanged += async (_, _) =>
+        {
+            if (!this._selectingDefault)
+            {
+                this._explicitConsoleSource = true;
+                await SelectOutputAsync();
+            }
+        };
+        this._outputTabs.SelectionChanged += async (_, args) =>
+        {
+            if (ReferenceEquals(args.Source, this._outputTabs))
+            {
+                this._source.IsVisible = this._outputTabs.SelectedIndex != 1;
+                await SelectOutputAsync();
+            }
+        };
+
+        async Task SelectOutputAsync()
+        {
+            this._explicitSource |= !this._selectingDefault;
+            this.SetFollowing(true);
+            await this.RefreshAsync(scrollToTail: true);
+        }
+
+        DesktopApp.SetCommandHint(this._stdout, "Show or hide standard output written by the selected step.");
+        DesktopApp.SetCommandHint(
+            this._stderr,
+            "Show or hide standard error output, including errors written by the selected step."
+        );
+        DesktopApp.SetCommandHint(
+            this._manager,
+            "Show or hide Process Yard messages about starting, stopping, and monitoring the selected step."
+        );
+        this._stdout.IsCheckedChanged += async (_, _) => await this.RefreshAsync();
+        this._stderr.IsCheckedChanged += async (_, _) => await this.RefreshAsync();
+        this._manager.IsCheckedChanged += async (_, _) => await this.RefreshAsync();
+        DesktopApp.SetCommandHint(this._follow, "Pause automatic scrolling to the latest output.");
+        DesktopApp.SetCommandHint(this._clear, "Clear the stored console output for the selected step.");
+        this._follow.Click += (_, _) => this.SetFollowing(!this._following);
+        this._clear.Click += async (_, _) =>
+        {
+            if (this.SelectedSource is { StepId: { } step })
+            {
+                var error = await this._clearOutput(step);
+                await this.RefreshAsync();
+                if (error is not null)
+                {
+                    this._status.Text = error;
+                }
+            }
+        };
+        var copySelected = new Button { Content = "Copy selected", IsEnabled = false };
+        var copyAll = new Button { Content = "Copy all" };
+        DesktopApp.SetCommandHint(copySelected, "Select output text before copying.");
+        DesktopApp.SetCommandHint(copyAll, "Copy all displayed output to the clipboard.");
+        this._text.PropertyChanged += (_, args) =>
+        {
+            if (args.Property == SelectableTextBlock.SelectionStartProperty ||
+                args.Property == SelectableTextBlock.SelectionEndProperty)
+            {
+                copySelected.IsEnabled = this._text.SelectionStart != this._text.SelectionEnd;
+                DesktopApp.SetCommandHint(
+                    copySelected,
+                    copySelected.IsEnabled ? "Copy the selected output to the clipboard." : "Select output text before copying."
+                );
+            }
+        };
+        copySelected.Click += async (_, _) => await CopyAsync(this._text.SelectedText);
+        copyAll.Click += async (_, _) => await CopyAsync(this._displayedConsole
+            ? AnsiOutputStyle.Strip(OutputText(this._displayedLines))
+            : OutputText(this._displayedLines));
+
+        async Task CopyAsync(string? text)
+        {
+            if (text is not null && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+            {
+                await clipboard.SetTextAsync(text);
+            }
+        }
+
+        this._scroll.ScrollChanged += (_, args) =>
+        {
+            if (!this._layoutPending && args.OffsetDelta.Y < 0 && args.ExtentDelta.Y == 0)
+            {
+                this.SetFollowing(false);
+            }
+        };
+        this._source.MaxWidth = 260;
+        var toolbar = new WrapPanel
+        {
+            ItemSpacing = 7,
+            LineSpacing = 4,
+            Children =
+            {
+                this._source,
+                this._follow,
+                copySelected,
+                copyAll,
+                this._clear
+            }
+        };
+        this._filters.Children.Add(this._stdout);
+        this._filters.Children.Add(this._stderr);
+        this._filters.Children.Add(this._manager);
+        foreach (var button in new[] { this._follow, copySelected, copyAll, this._clear })
+        {
+            button.Classes.Add("command");
+        }
+
+        this.StatusBadge = new Border
+        {
+            Classes = { "status" },
+            MaxWidth = 200,
+            Child = this._status,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+        };
+        this._openUrl.VerticalAlignment = this._outputTabs.VerticalAlignment = toolbar.VerticalAlignment
+            = Avalonia.Layout.VerticalAlignment.Center;
+        var outputActions = new WrapPanel
+        {
+            ItemSpacing = 14, LineSpacing = 4, Children = { this._outputTabs, toolbar, this._openUrl }
+        };
+        DockPanel.SetDock(this._filters, Dock.Right);
+        var header = new DockPanel { Children = { this._filters, outputActions } };
+        var viewport = new DockPanel { Children = { this._metadata, this._scroll } };
+        DockPanel.SetDock(this._metadata, Dock.Top);
+        var terminal = new Border
+        {
+            Background = OutputBackground, CornerRadius = new CornerRadius(9), ClipToBounds = true, Child = viewport
+        };
+        var layout = new Grid { RowDefinitions = new("Auto,*"), RowSpacing = 5 };
+        Grid.SetRow(terminal, 1);
+        layout.Children.Add(header);
+        layout.Children.Add(terminal);
+        this.Content = layout;
+
+        this._timer.Tick += async (_, _) => await this.RefreshAsync();
+        this.AttachedToVisualTree += async (_, _) =>
+        {
+            this._timer.Start();
+            await this.RefreshAsync(scrollToTail: true);
+        };
+        this.DetachedFromVisualTree += (_, _) => this._timer.Stop();
+    }
+
+    internal Control StatusBadge { get; }
+
+    private Source? SelectedSource => this._outputTabs.SelectedIndex == 1 ? this._logSource : this._source.SelectedItem as Source;
+
+    private void UpdateConsoleSources(bool allowSourceChanges, bool initializing = false)
+    {
+        var steps = this._readSteps();
+        var sources = new Source[steps.Length];
+        var preparationNumber = 0;
+        var latestStartedIndex = -1;
+        for (var index = 0; index < steps.Length; index++)
+        {
+            var step = steps[index];
+            var prefix = step.IsLaunch ? "Main run" : $"Prep {++preparationNumber}";
+            sources[index] = new Source(step.Id, $"{prefix} · {step.Name}");
+            if (step.StartedAt is { } startedAt &&
+                (latestStartedIndex < 0 || startedAt >= steps[latestStartedIndex].StartedAt))
+            {
+                latestStartedIndex = index;
+            }
+        }
+
+        var sourcesChanged = !this._source.Items.OfType<Source>().SequenceEqual(sources);
+        if (sourcesChanged && !allowSourceChanges)
+        {
+            return;
+        }
+
+        var selected = -1;
+        if (latestStartedIndex >= 0 && steps[latestStartedIndex] is { StartedAt: { } started } latest)
+        {
+            var previousStart = this._observedStepStart;
+            var newStep = previousStart is null || started > previousStart.Value.StartedAt ||
+                          (started == previousStart.Value.StartedAt &&
+                           !StringComparer.OrdinalIgnoreCase.Equals(latest.Id, previousStart.Value.Id));
+            if (newStep)
+            {
+                this._observedStepStart = (latest.Id, started);
+                if (!initializing)
+                {
+                    this._explicitConsoleSource = false;
+                    selected = latestStartedIndex;
+                }
+            }
+
+            if (!this._explicitConsoleSource && latest.FinishedAt is null)
+            {
+                selected = latestStartedIndex;
+            }
+        }
+
+        if (selected < 0 && this._explicitConsoleSource && this._source.SelectedItem is Source previous)
+        {
+            selected = Array.FindIndex(
+                sources,
+                source => StringComparer.OrdinalIgnoreCase.Equals(source.StepId, previous.StepId)
+            );
+            this._explicitConsoleSource = selected >= 0;
+        }
+
+        if (selected < 0 && sources.Length > 0)
+        {
+            selected = Array.FindLastIndex(steps, static step => step.HasOutput);
+            if (selected < 0)
+            {
+                selected = Math.Max(0, Array.FindIndex(steps, static step => step.IsLaunch));
+            }
+        }
+
+        if (!sourcesChanged && selected == this._source.SelectedIndex)
+        {
+            return;
+        }
+
+        this._selectingDefault = true;
+        try
+        {
+            if (sourcesChanged)
+            {
+                this._source.ItemsSource = sources;
+            }
+
+            this._source.SelectedIndex = selected;
+        }
+        finally
+        {
+            this._selectingDefault = false;
+        }
+    }
+
+    private async Task RefreshAsync(bool scrollToTail = false)
+    {
+        this._scrollToTail |= scrollToTail;
+        if (this._refreshing || this.SelectedSource is not { } source)
+        {
+            return;
+        }
+
+        this._refreshing = true;
+        OutputView view;
+        try
+        {
+            view = await this._read(source.StepId);
+            if (!ReferenceEquals(source, this.SelectedSource))
+            {
+                return;
+            }
+
+            var started = view.Snapshot?.StartedAt;
+            var newRun = started is not null && started != this._observedRunStart;
+            if (newRun)
+            {
+                this._observedRunStart = started;
+            }
+
+            // Keep the previous run's sources after a definition edit until another run starts.
+            this.UpdateConsoleSources(allowSourceChanges: newRun);
+            if (this.SelectedSource is not { } selected)
+            {
+                return;
+            }
+
+            if (!StringComparer.OrdinalIgnoreCase.Equals(source.StepId, selected.StepId))
+            {
+                this.SetFollowing(true);
+                this._scrollToTail = true;
+                view = await this._read(selected.StepId);
+            }
+
+            source = selected;
+        }
+        finally
+        {
+            this._refreshing = false;
+        }
+
+        if (!ReferenceEquals(source, this.SelectedSource))
+        {
+            return;
+        }
+
+        var tail = this._scrollToTail;
+        this._scrollToTail = false;
+        this.Render(source, view, tail);
+    }
+
+    private void Render(Source source, OutputView view, bool scrollToTail)
+    {
+        var snapshot = view.Snapshot;
+        this._openUrl.IsVisible = this._openUrl.Content is not null && snapshot?.CanOpenUrl == true;
+        this._status.Text = view.Error ?? (snapshot is null ? "Application unavailable" :
+            snapshot.Failure is { } failure ? $"{snapshot.State} · {failure}" : snapshot.Activity ?? snapshot.State.ToString());
+        if (!this._target.RunApplication && snapshot is { ScriptResult: not ScriptRunResult.NotRun })
+        {
+            this._status.Text += $" · Last script run: {snapshot.ScriptResult}";
+        }
+
+        DesktopApp.SetCommandHint(this.StatusBadge, $"Current runtime status. {snapshot?.StatusHint ?? this._status.Text}");
+        if (!this._explicitSource && !this._primarySelected && this._target is { WatchLog: true, LogWatch.Primary: true } &&
+            snapshot?.State is ProcessState.Running or ProcessState.Processing or ProcessState.WaitingAfterSuccess
+                or ProcessState.WaitingAfterFailure or ProcessState.StartupTimedOut)
+        {
+            this._primarySelected = true;
+            this._selectingDefault = true;
+            this._outputTabs.SelectedIndex = 1;
+            this._selectingDefault = false;
+            return;
+        }
+
+        var console = source.StepId is not null;
+        this._filters.IsVisible = this._clear.IsVisible = console;
+        OutputAnchorLine[] lines;
+        long? revision;
+        if (source.StepId is not null)
+        {
+            var page = view.Output;
+            revision = page?.NewestSequence;
+            this._metadata.Text = page is { Truncated: true } ? "Earlier output was evicted." : "";
+            lines = page is null
+                ? []
+                : page.Entries.Where(line => line.Stream switch
+                        {
+                            OutputStream.Stdout => this._stdout.IsChecked == true,
+                            OutputStream.Stderr => this._stderr.IsChecked == true,
+                            OutputStream.Manager => this._manager.IsChecked == true,
+                            _ => false
+                        }
+                    )
+                    .Select(static line => new OutputAnchorLine($"[{line.Stream}] {line.Text}", line.Sequence))
+                    .ToArray();
+        }
+        else
+        {
+            var log = view.Log;
+            revision = log?.Revision;
+            this._metadata.Text = log is null
+                ? "Log unavailable"
+                : string.Join(
+                    " · ",
+                    new[] { log.Status, log.Path, log.Truncated ? "Earlier lines were omitted." : null }.Where(static value
+                        => value is not null
+                    )
+                );
+            lines = log is null ? [] : log.Lines.Select(static line => new OutputAnchorLine(line)).ToArray();
+        }
+
+        if (this._displayedConsole == console && this._displayedRevision == revision && lines.SequenceEqual(this._displayedLines) && !scrollToTail)
+        {
+            return;
+        }
+
+        var offset = this._scroll.Offset;
+        if (!this._following && this._displayedLines.Length > 0)
+        {
+            var previousIndex = Math.Clamp((int)(offset.Y / OutputLineHeight), 0, this._displayedLines.Length - 1);
+            var index = OutputAnchor.Find(this._displayedLines[previousIndex], previousIndex, lines);
+            offset = new(offset.X, index * OutputLineHeight + offset.Y % OutputLineHeight);
+        }
+
+        this._displayedConsole = console;
+        this._displayedRevision = revision;
+        this._displayedLines = lines;
+        this._layoutPending = true;
+        var version = ++this._renderVersion;
+        if (console && lines.Any(static line =>
+                !line.Text.StartsWith(StdoutLabel, StringComparison.Ordinal) || AnsiOutputStyle.HasTerminalSequence(line.Text)))
+        {
+            this._text.Text = null;
+            var inlines = this._text.Inlines!;
+            inlines.Clear();
+            var stdout = new AnsiOutputStyle(OutputForeground);
+            var stderr = new AnsiOutputStyle(ErrorForeground);
+            for (var index = 0; index < lines.Length; index++)
+            {
+                if (index > 0)
+                {
+                    inlines.Add(new LineBreak());
+                }
+
+                var line = lines[index].Text;
+                if (line.StartsWith(ManagerLabel, StringComparison.Ordinal))
+                {
+                    inlines.Add(new Run(AnsiOutputStyle.Strip(line))
+                    {
+                        Foreground = ManagerForeground, FontWeight = FontWeight.Bold
+                    });
+                    continue;
+                }
+
+                var isError = line.StartsWith(ErrorLabel, StringComparison.Ordinal);
+                var prefixLength = (isError ? ErrorLabel : StdoutLabel).Length;
+                inlines.Add(new Run(line[..prefixLength])
+                {
+                    Foreground = isError ? ErrorForeground : OutputForeground
+                });
+                (isError ? stderr : stdout).Append(inlines, line[prefixLength..]);
+            }
+        }
+        else
+        {
+            this._text.Inlines?.Clear();
+            this._text.Text = OutputText(lines);
+        }
+
+        Dispatcher.UIThread.Post(
+            () =>
+            {
+                if (version != this._renderVersion)
+                {
+                    return;
+                }
+
+                if (this._following)
+                {
+                    this._scroll.ScrollToEnd();
+                }
+                else
+                {
+                    this._scroll.Offset = offset;
+                }
+
+                this._layoutPending = false;
+            },
+            DispatcherPriority.Loaded
+        );
+    }
+
+    private static string OutputText(OutputAnchorLine[] lines) => lines.Length == 0
+        ? "No output."
+        : string.Join(Environment.NewLine, lines.Select(static line => line.Text));
+
+    private void SetFollowing(bool following)
+    {
+        this._following = following;
+        this._follow.Content = following ? "Pause follow" : "Resume follow";
+        DesktopApp.SetCommandHint(
+            this._follow,
+            following ? "Pause automatic scrolling to the latest output." : "Scroll to the latest output and follow new lines."
+        );
+        if (following)
+        {
+            this._scroll.ScrollToEnd();
+        }
+    }
+
+    internal sealed record OutputView(RunSnapshot? Snapshot, OutputPage? Output, LogObservation? Log, string? Error = null);
+
+    private sealed record Source(string? StepId, string Label)
+    {
+        public override string ToString() => this.Label;
+    }
+}

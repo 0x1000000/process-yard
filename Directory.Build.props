@@ -1,0 +1,12 @@
+<Project>
+    <PropertyGroup>
+        <Authors>Dmitrii Tikhonov</Authors>
+        <Copyright>Copyright © 2026 Dmitrii Tikhonov</Copyright>
+        <TargetFramework>net10.0-windows10.0.22000.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <WarningsAsErrors>$(WarningsAsErrors);nullable;CS8509;CS8846</WarningsAsErrors>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <IsAotCompatible>true</IsAotCompatible>
+        <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    </PropertyGroup>
+</Project>

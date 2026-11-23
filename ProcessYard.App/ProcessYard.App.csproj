@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>WinExe</OutputType>
+        <AssemblyName>process-yard</AssemblyName>
+        <RootNamespace>ProcessYard.App</RootNamespace>
+        <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+        <PublishAot>true</PublishAot>
+        <ApplicationIcon>Assets/ProcessYard.ico</ApplicationIcon>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+        <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+        <CopyDebugSymbolFilesFromPackages>false</CopyDebugSymbolFilesFromPackages>
+    </PropertyGroup>
+    <Target Name="FilterReleasePublishFiles" AfterTargets="ComputeFilesToPublish" Condition="'$(Configuration)' == 'Release'">
+        <ItemGroup>
+            <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb'"/>
+            <!-- ProcessYard hosts its endpoint with Kestrel. -->
+            <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)' == 'aspnetcorev2_inprocess.dll'"/>
+        </ItemGroup>
+    </Target>
+    <ItemGroup>
+        <Compile Remove="DebugUi/**/*.cs" Condition="'$(Configuration)' != 'Debug'"/>
+        <AvaloniaResource Include="Assets/ProcessYard.ico"/>
+        <InternalsVisibleTo Include="ProcessYard.Windows.IntegrationTests"/>
+        <ProjectReference Include="../ProcessYard.Core/ProcessYard.Core.csproj"/>
+        <ProjectReference Include="../ProcessYard.Windows/ProcessYard.Windows.csproj"/>
+        <ProjectReference Include="../ProcessYard.Automation/ProcessYard.Automation.csproj"/>
+        <PackageReference Include="Avalonia.Desktop" Version="12.1.3"/>
+        <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.3"/>
+    </ItemGroup>
+</Project>

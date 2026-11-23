@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img"
+     aria-labelledby="title">
+    <title id="title">ProcessYard Play triangle icon</title>
+    <rect x="4" y="4" width="120" height="120" rx="27" fill="#182122"/>
+    <path d="M25 28Q25 24 29 26L50 38Q54 40 50 42L29 54Q25 56 25 52Z" fill="#E8EFEB"/>
+    <path d="M25 28Q25 24 29 26L50 38Q54 40 50 42L29 54Q25 56 25 52Z" transform="translate(0 48)" fill="#E8EFEB"/>
+    <path d="M62 39Q62 34 67 37L105 60Q111 64 105 68L67 91Q62 94 62 89Z" fill="#44CC4A"/>
+</svg>

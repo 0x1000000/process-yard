@@ -1,0 +1,457 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using ProcessYard.App.Workspace;
+using ProcessYard.Core;
+using ProcessYard.Core.Validation;
+
+namespace ProcessYard.App.Editors;
+
+internal sealed class ApplicationDefinitionPage : WorkspacePage
+{
+    internal ApplicationDefinitionPage(Catalog catalog, Entry entry, string? originalId, Func<Entry, Task<string?>> saveDraft,
+        string? defaultDirectory = null, string? groupNamespace = null)
+    {
+        var general = Section();
+        var nameFields = new StackPanel { Spacing = 6 };
+        var idFields = new StackPanel { Spacing = 6 };
+        var name = Field(nameFields, "Name", entry.Name, "The name shown in the application list.", required: true);
+        var id = Field(idFields, "ID", CatalogIds.Local(entry.Id), "The unique ID used to reference this application.", required: true);
+        idFields.Children.Remove(id);
+        idFields.Children.Add(DefinitionIdField.WithPrefix(id, groupNamespace));
+        var identity = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 12, Children = { nameFields, idFields } };
+        Grid.SetColumn(idFields, 1);
+        general.Children.Add(identity);
+        var description = Field(general, "Description", entry.Description, "Notes shown in the application's details.",
+            required: false, multiline: true);
+        var placement = new PlacementFields(catalog, entry.GroupBehavior);
+        general.Children.Add(placement);
+        var preparation = new PreparationFields(entry.PreparationSteps, defaultDirectory) { Margin = new Thickness(12) };
+
+        var application = Section();
+        var launch = entry.LaunchStep ?? new("launch", "Launch", null, [], WorkingDirectory: defaultDirectory);
+        var launchName = Field(application, "Launch step name", launch.Name, "The name shown for the launch step.",
+            requiredWhenEnabled: true);
+        var launchId = Field(application, "Launch step ID", launch.Id, "An ID unique among this application's steps.",
+            requiredWhenEnabled: true);
+        var url = Field(application, "Application URL", entry.Url, "An absolute HTTP or HTTPS link to open from the application details.",
+            required: false);
+        var run = new CheckBox { Content = "Run application", IsChecked = entry.RunApplication };
+        application.Children.Add(FieldLabel.WithHelp(run, "Start the executable when you start this application."));
+        var launchFields = new StackPanel { Spacing = application.Spacing };
+        application.Children.Add(launchFields);
+        var executable = Field(launchFields, "Executable", launch.Executable, "The program to start.", requiredWhenEnabled: true);
+        var browseExecutable = PathPicker.Browse(executable, "Browse for executable", folder: false);
+        launchFields.Children.Add(browseExecutable);
+        var launchDirectory = Field(launchFields, "Working directory", launch.WorkingDirectory,
+            "The directory the program starts in.", required: false);
+        var browseLaunchDirectory = PathPicker.Browse(launchDirectory, "Browse for working directory", folder: true);
+        launchFields.Children.Add(browseLaunchDirectory);
+        var initialArguments = launch.Arguments.IsDefaultOrEmpty ? "" : string.Join("\n", launch.Arguments);
+        var arguments = Field(launchFields, "Arguments", initialArguments, "Enter one command-line argument per line.",
+            required: false, multiline: true);
+        var environment = Field(
+            launchFields,
+            "Environment overrides",
+            EnvironmentFields.Format(launch.Environment),
+            "Set environment variables for the program with one NAME=value entry per line.",
+            required: false,
+            multiline: true
+        );
+        var shutdown = Choice(launchFields, "Shutdown mode", launch.Shutdown, "How ProcessYard stops the executable.");
+        var monitoring = Choice(launchFields, "Output monitoring", launch.EffectiveMonitoring,
+            "Choose whether output marks startup readiness or tracks processing activity.");
+        var readinessFields = new StackPanel { Spacing = application.Spacing };
+        readinessFields.Children.Add(new TextBlock { Text = "Startup readiness", Classes = { "section-title" } });
+        var timeout = Field(
+            readinessFields,
+            "Readiness timeout (seconds)",
+            launch.StartupTimeoutSeconds?.ToString(CultureInfo.InvariantCulture),
+            "How long to wait for the startup keyword before reporting a timeout.",
+            requiredWhenEnabled: true
+        );
+        var startup = MarkerFields(readinessFields, "Startup keyword", launch.StartupKeyword,
+            "Output text that signals that the program is ready.", required: true);
+        launchFields.Children.Add(readinessFields);
+        var continuousFields = new StackPanel { Spacing = application.Spacing };
+        continuousFields.Children.Add(new TextBlock { Text = "Processing markers", Classes = { "section-title" } });
+        var success = MarkerFields(continuousFields, "Success keyword", launch.Success,
+            "Output text that signals successful processing.", required: true);
+        var failure = MarkerFields(continuousFields, "Error keyword", launch.Error,
+            "Output text that signals a processing failure.", required: false);
+        var processing = MarkerFields(continuousFields, "Processing keyword", launch.Processing,
+            "Output text that signals processing has started.", required: false);
+        launchFields.Children.Add(continuousFields);
+        run.IsCheckedChanged += (_, _) => RefreshLaunch();
+        monitoring.SelectionChanged += (_, _) => RefreshLaunch();
+        RefreshLaunch();
+
+        var watcher = Section();
+        var watch = new CheckBox { Content = "Watch log file", IsChecked = entry.WatchLog };
+        watcher.Children.Add(FieldLabel.WithHelp(watch, "Read application output from a matching log file."));
+        var watchFields = Section();
+        watcher.Children.Add(watchFields);
+        var log = entry.LogWatch ?? new LogWatch("log", "", "*.log");
+        watchFields.Children.Add(new TextBlock { Text = "File matching", Classes = { "section-title" } });
+        var folder = Field(watchFields, "Absolute folder", log.Folder, "The folder that contains the application's log files.",
+            requiredWhenEnabled: true);
+        var browseLogFolder = PathPicker.Browse(folder, "Browse for log folder", folder: true);
+        watchFields.Children.Add(browseLogFolder);
+        var mask = Field(watchFields, "Filename mask", log.Mask, "The filename pattern used to find log files, such as *.log.",
+            requiredWhenEnabled: true);
+        var polling = Field(
+            watchFields,
+            "Fallback polling interval (seconds)",
+            log.PollingSeconds.ToString(CultureInfo.InvariantCulture),
+            "How often to check for changes as a fallback. Enter zero to disable polling.",
+            requiredWhenEnabled: true
+        );
+        watchFields.Children.Add(new TextBlock { Text = "Retention and display", Classes = { "section-title" } });
+        var retention = Field(watchFields, "Retained log lines", log.RetainedLines.ToString(CultureInfo.InvariantCulture),
+            "The maximum number of log lines to keep.", requiredWhenEnabled: true);
+        var primary = new CheckBox { Content = "Use log as primary output", IsChecked = log.Primary };
+        watchFields.Children.Add(FieldLabel.WithHelp(primary, "Show watched log lines as the application's main output."));
+        watch.IsCheckedChanged += (_, _) => RefreshWatcher();
+        RefreshWatcher();
+
+        string[] labels = ["General", "Preparation", "Launch", "Log Watcher"];
+        string[] icons = ["Element4", "Code", "Play", "DocumentText"];
+        Panel[] panels = [general, preparation, application, watcher];
+        var sections = labels.Select((label, index) => Tab(label, panels[index])).ToArray();
+        var initial = panels.Select(panel => Inputs(panel).Select(InputValue).ToArray()).ToArray();
+        var errors = new HashSet<int>();
+        var fieldFeedback = new List<(int Section, FieldFeedback Feedback)>();
+        WatchField(
+            0,
+            idFields,
+            id,
+            () => CatalogValidation.IsValidId(id.Text?.Trim() ?? "")
+                ? null
+                : "Enter an ID using letters, digits, dots, underscores, or hyphens."
+        );
+        WatchField(0, nameFields, name, () => string.IsNullOrWhiteSpace(name.Text) ? "Enter a name." : null);
+        WatchField(
+            2,
+            application,
+            url,
+            () => Optional(url) is { } value && (!Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
+                                                 (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) || uri.Host.Length == 0)
+                ? "Enter an absolute HTTP or HTTPS URL."
+                : null
+        );
+        WatchField(
+            2,
+            launchFields,
+            executable,
+            () => run.IsChecked == true && string.IsNullOrWhiteSpace(executable.Text) ? "Enter an executable path." : null
+        );
+        WatchField(
+            2,
+            launchFields,
+            environment,
+            () => run.IsChecked == true && !EnvironmentFields.TryRead(environment.Text, launch.Environment, out _)
+                ? EnvironmentFields.InvalidOverride
+                : null
+        );
+        WatchField(
+            2,
+            readinessFields,
+            timeout,
+            () => run.IsChecked == true && monitoring.SelectedItem is MonitoringMode.StartupReadiness &&
+                  (!int.TryParse(timeout.Text, out var seconds) || seconds <= 0)
+                ? "Enter a positive timeout."
+                : null
+        );
+        WatchField(
+            3,
+            watchFields,
+            folder,
+            () => watch.IsChecked == true && !Path.IsPathFullyQualified(folder.Text?.Trim() ?? "") &&
+                  !(defaultDirectory is not null && folder.Text?.Trim().StartsWith(defaultDirectory, StringComparison.OrdinalIgnoreCase) == true)
+                ? "Enter an absolute folder path."
+                : null
+        );
+        WatchField(
+            3,
+            watchFields,
+            mask,
+            () => watch.IsChecked == true && string.IsNullOrWhiteSpace(mask.Text) ? "Enter a filename mask." : null
+        );
+        WatchField(
+            3,
+            watchFields,
+            polling,
+            () => watch.IsChecked == true && (!int.TryParse(polling.Text, out var seconds) || seconds < 0)
+                ? "Enter zero or a positive interval."
+                : null
+        );
+        WatchField(
+            3,
+            watchFields,
+            retention,
+            () => watch.IsChecked == true && (!int.TryParse(retention.Text, out var count) || count <= 0)
+                ? "Enter a positive line count."
+                : null
+        );
+        for (var index = 0; index < panels.Length; index++)
+        {
+            if (index == 1)
+            {
+                continue;
+            }
+
+            var sectionIndex = index;
+            foreach (var control in Inputs(panels[index]))
+            {
+                switch (control)
+                {
+                    case TextBox text:
+                        text.TextChanged += (_, _) => SectionChanged(sectionIndex);
+                        break;
+                    case CheckBox check:
+                        check.IsCheckedChanged += (_, _) => SectionChanged(sectionIndex);
+                        break;
+                    case ComboBox combo:
+                        combo.SelectionChanged += (_, _) => SectionChanged(sectionIndex);
+                        break;
+                }
+            }
+        }
+
+        preparation.Changed += () => SectionChanged(1);
+        UpdateHeaders();
+
+        var tabs = new TabControl { ItemsSource = sections, SelectedIndex = 0 };
+        var message = new SelectableTextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var save = new Button { Content = "Save", IsDefault = true };
+        this.BuildPage(originalId is null ? "Create application" : "Edit application", tabs, save, message);
+        this.TrackChanges(panels);
+        save.Click += async (_, _) =>
+        {
+            var section = 0;
+            this.IsSaving = true;
+            save.IsEnabled = false;
+            try
+            {
+                section = 1;
+                var steps = preparation.Read();
+                section = 2;
+                var running = run.IsChecked == true;
+                if (!EnvironmentFields.TryRead(environment.Text, launch.Environment, out var overrides))
+                {
+                    throw new ArgumentException(EnvironmentFields.InvalidOverride);
+                }
+
+                var mode = (MonitoringMode)monitoring.SelectedItem!;
+                var argumentText = (arguments.Text ?? "").Replace("\r\n", "\n", StringComparison.Ordinal);
+                var launchDraft = launch with
+                {
+                    Name = launchName.Text?.Trim() ?? "",
+                    Id = launchId.Text?.Trim() ?? "",
+                    Executable = Optional(executable),
+                    WorkingDirectory = Optional(launchDirectory),
+                    Arguments
+                    = argumentText == initialArguments ? launch.Arguments :
+                    argumentText.Length == 0 ? [] : argumentText.Split('\n').ToImmutableArray(),
+                    Environment = overrides,
+                    Shutdown = (Core.ShutdownMode)shutdown.SelectedItem!,
+                    Monitoring = mode,
+                    StartupKeyword = mode == MonitoringMode.StartupReadiness ? startup() : null,
+                    StartupTimeoutSeconds
+                    = mode == MonitoringMode.StartupReadiness
+                        ? running ? ReadNumber(timeout, "Readiness timeout", optional: true) :
+                        int.TryParse(timeout.Text, out var dormantTimeout) ? dormantTimeout : launch.StartupTimeoutSeconds
+                        : null,
+                    Success = mode == MonitoringMode.ContinuousProcessing ? success() : null,
+                    Error = mode == MonitoringMode.ContinuousProcessing ? failure() : null,
+                    Processing = mode == MonitoringMode.ContinuousProcessing ? processing() : null
+                };
+                section = 3;
+                var watching = watch.IsChecked == true;
+                var logDraft = log with
+                {
+                    Folder = folder.Text?.Trim() ?? "",
+                    Mask = mask.Text?.Trim() ?? "",
+                    PollingSeconds
+                    = watching ? ReadNumber(polling, "Polling interval")!.Value :
+                    int.TryParse(polling.Text, out var dormantPolling) ? dormantPolling : log.PollingSeconds,
+                    RetainedLines = watching ? ReadNumber(retention, "Retained log lines")!.Value :
+                    int.TryParse(retention.Text, out var dormantRetention) ? dormantRetention : log.RetainedLines,
+                    Primary = primary.IsChecked == true
+                };
+                var candidate = entry with
+                {
+                    Id = CatalogIds.Qualify(groupNamespace, id.Text?.Trim() ?? ""),
+                    Name = name.Text?.Trim() ?? "",
+                    Description = Optional(description),
+                    Url = Optional(url),
+                    GroupBehavior = placement.Value,
+                    PreparationSteps = steps,
+                    RunApplication = running,
+                    LaunchStep = launchDraft,
+                    WatchLog = watching,
+                    LogWatch = !watching && entry.LogWatch is null && logDraft == log ? null : logDraft
+                };
+                CatalogValidation.Validate(CatalogEdits.SaveEntry(catalog, candidate, originalId),
+                    allowQualifiedIds: true, allowSourcePaths: true);
+                var error = await saveDraft(candidate);
+                if (error is null)
+                {
+                    this.IsSaving = false;
+                    this.Finish(true);
+                }
+                else
+                {
+                    message.Text = error;
+                }
+            }
+            catch (CatalogValidationException exception)
+            {
+                int SectionFor(string field) => field.Contains("logWatch", StringComparison.OrdinalIgnoreCase) ? 3 :
+                    field.Contains("preparation", StringComparison.OrdinalIgnoreCase) ? 1 :
+                    field.Contains("launch", StringComparison.OrdinalIgnoreCase) ||
+                    field.EndsWith(".url", StringComparison.OrdinalIgnoreCase) ? 2 : 0;
+
+                var affected = exception.Errors.Select(error => SectionFor(error.Field)).Distinct().Order().ToArray();
+                errors.Clear();
+                errors.UnionWith(affected);
+                UpdateHeaders();
+                tabs.SelectedIndex = affected.FirstOrDefault();
+                message.Text = exception.Message;
+            }
+            catch (ArgumentException exception)
+            {
+                errors.Add(section);
+                UpdateHeaders();
+                tabs.SelectedIndex = section;
+                message.Text = exception.Message;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException
+                                                  or InvalidDataException)
+            {
+                message.Text = exception.Message;
+            }
+            finally
+            {
+                this.IsSaving = false;
+                save.IsEnabled = true;
+            }
+        };
+
+        void WatchField(int section, Panel parent, TextBox field, Func<string?> validate)
+            => fieldFeedback.Add((section, new(parent, field, validate, () => SectionChanged(section))));
+
+        void SectionChanged(int section)
+        {
+            errors.Remove(section);
+            foreach (var feedback in fieldFeedback.Where(item => item.Section == section))
+            {
+                feedback.Feedback.Refresh();
+            }
+
+            UpdateHeaders();
+        }
+
+        void UpdateHeaders()
+        {
+            for (var index = 0; index < sections.Length; index++)
+            {
+                var modified = !initial[index].SequenceEqual(Inputs(panels[index]).Select(InputValue));
+                var invalid = errors.Contains(index) || (index == 1 && preparation.HasVisitedErrors) ||
+                              fieldFeedback.Any(item => item.Section == index && item.Feedback.HasError);
+                var count = index == 1 ? $" ({preparation.StepCount})" : "";
+                var caption = labels[index] + count + (modified ? " *" : "") + (invalid ? " (error)" : "");
+                sections[index].Header = InterfaceIcon.Label(icons[index], caption);
+                Avalonia.Automation.AutomationProperties.SetName(sections[index], caption);
+            }
+        }
+
+        void RefreshLaunch()
+        {
+            var running = run.IsChecked == true;
+            launchName.IsEnabled = launchId.IsEnabled = browseExecutable.IsEnabled = browseLaunchDirectory.IsEnabled = running;
+            foreach (var input in Inputs(launchFields))
+            {
+                input.IsEnabled = running;
+            }
+
+            readinessFields.IsVisible = monitoring.SelectedItem is MonitoringMode.StartupReadiness;
+            continuousFields.IsVisible = monitoring.SelectedItem is MonitoringMode.ContinuousProcessing;
+        }
+
+        void RefreshWatcher()
+        {
+            var watching = watch.IsChecked == true;
+            browseLogFolder.IsEnabled = watching;
+            foreach (var input in Inputs(watchFields))
+            {
+                input.IsEnabled = watching;
+            }
+        }
+    }
+
+    private static IEnumerable<Control> Inputs(Panel panel) => panel.Children.SelectMany(static control => control switch
+    {
+        Panel nested => Inputs(nested),
+        Expander { Content: Panel body } => Inputs(body),
+        TextBox or CheckBox or ComboBox => [control],
+        _ => []
+    });
+
+    private static object? InputValue(Control control) => control switch
+    {
+        TextBox text => text.Text ?? "",
+        CheckBox check => check.IsChecked,
+        ComboBox combo => combo.SelectedItem,
+        _ => null
+    };
+
+    private static StackPanel Section() => new() { Margin = new Thickness(12), Spacing = 6 };
+
+    private static TabItem Tab(string name, Control content)
+        => new()
+        {
+            Header = name, Content = new ScrollViewer { Content = FormCard(content), Padding = new Thickness(0, 10, 0, 0) }
+        };
+
+    private static string? Optional(TextBox field) => string.IsNullOrWhiteSpace(field.Text) ? null : field.Text.Trim();
+
+    private static TextBox Field(Panel panel, string label, string? text, string hint, bool? required = null,
+        bool multiline = false, bool requiredWhenEnabled = false)
+    {
+        var field = new TextBox { Text = text, AcceptsReturn = multiline, MinHeight = multiline ? 65 : 0 };
+        panel.Children.Add(new FieldLabel(field, label, hint, required, requiredWhenEnabled));
+        panel.Children.Add(field);
+        return field;
+    }
+
+    private static ComboBox Choice<T>(Panel panel, string label, T selected, string hint) where T : struct, Enum
+    {
+        var field = new ComboBox { ItemsSource = Enum.GetValues<T>(), SelectedItem = selected, HorizontalAlignment = HorizontalAlignment.Stretch };
+        panel.Children.Add(new FieldLabel(field, label, hint));
+        panel.Children.Add(field);
+        return field;
+    }
+
+    private static Func<Marker?> MarkerFields(Panel panel, string label, Marker? initial, string hint, bool required)
+    {
+        var text = Field(panel, label, initial?.Text, hint, required ? null : false, requiredWhenEnabled: required);
+        var stream = Choice(panel, $"{label} stream", initial?.Stream ?? MarkerStream.Both,
+            "Choose which output stream to check for this keyword.");
+        return () => text.Text is { Length: > 0 } value ? new(value, (MarkerStream)stream.SelectedItem!) : null;
+    }
+
+    private static int? ReadNumber(TextBox field, string label, bool optional = false)
+    {
+        if (optional && string.IsNullOrWhiteSpace(field.Text))
+        {
+            return null;
+        }
+
+        return int.TryParse(field.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : throw new ArgumentException($"{label} must be a whole number.");
+    }
+}

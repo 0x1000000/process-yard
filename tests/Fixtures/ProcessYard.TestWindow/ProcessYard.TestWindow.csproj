@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>WinExe</OutputType>
+        <UseWindowsForms>true</UseWindowsForms>
+        <IsAotCompatible>false</IsAotCompatible>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+</Project>

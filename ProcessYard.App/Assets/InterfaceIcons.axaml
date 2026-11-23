@@ -1,0 +1,507 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ControlTheme x:Key="AddIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path
+                            Data="M21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path Data="M9 12H15" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                        <Path Data="M12 9L12 15" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                        <Path
+                            Data="M21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="ArrowLeftIcon" TargetType="ContentControl">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path Data="M9.57 5.93018L3.5 12.0002L9.57 18.0702" Stroke="{DynamicResource YardAccent}"
+                              StrokeThickness="1.5" />
+                        <Path Data="M20.4999 12H3.66992" Stroke="{DynamicResource YardAccent}" StrokeThickness="1.5"
+                              Opacity="0.4" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="CodeIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path
+                            Data="M3 8C3 6.11438 3 5.17157 3.58579 4.58579C4.17157 4 5.11438 4 7 4H12H17C18.8856 4 19.8284 4 20.4142 4.58579C21 5.17157 21 6.11438 21 8V12V16C21 17.8856 21 18.8284 20.4142 19.4142C19.8284 20 18.8856 20 17 20H12H7C5.11438 20 4.17157 20 3.58579 19.4142C3 18.8284 3 17.8856 3 16V12V8Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path Data="M13 15H16" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" />
+                        <Path Data="M8 15L10.5 12.5V12.5C10.7761 12.2239 10.7761 11.7761 10.5 11.5V11.5L8 9"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round"
+                              StrokeJoin="Round" />
+                        <Path
+                            Data="M3 8C3 6.11438 3 5.17157 3.58579 4.58579C4.17157 4 5.11438 4 7 4H12H17C18.8856 4 19.8284 4 20.4142 4.58579C21 5.17157 21 6.11438 21 8V12V16C21 17.8856 21 18.8284 20.4142 19.4142C19.8284 20 18.8856 20 17 20H12H7C5.11438 20 4.17157 20 3.58579 19.4142C3 18.8284 3 17.8856 3 16V12V8Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="CopyIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path
+                            Data="M8 14.5C8 9.14725 9.14725 8 14.5 8C19.8527 8 21 9.14725 21 14.5C21 19.8527 19.8527 21 14.5 21C9.14725 21 8 19.8527 8 14.5Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M8 15.9615C3.92665 15.7245 3 14.3107 3 9.5C3 4.14725 4.14725 3 9.5 3C14.3107 3 15.7245 3.92665 15.9615 8"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round" />
+                        <Path
+                            Data="M8 14.5C8 9.14725 9.14725 8 14.5 8C19.8527 8 21 9.14725 21 14.5C21 19.8527 19.8527 21 14.5 21C9.14725 21 8 19.8527 8 14.5Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="DocumentTextIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path
+                            Data="M17.8284 6.82843C18.4065 7.40649 18.6955 7.69552 18.8478 8.06306C19 8.4306 19 8.83935 19 9.65685L19 17C19 18.8856 19 19.8284 18.4142 20.4142C17.8284 21 16.8856 21 15 21H9C7.11438 21 6.17157 21 5.58579 20.4142C5 19.8284 5 18.8856 5 17L5 7C5 5.11438 5 4.17157 5.58579 3.58579C6.17157 3 7.11438 3 9 3H12.3431C13.1606 3 13.5694 3 13.9369 3.15224C14.3045 3.30448 14.5935 3.59351 15.1716 4.17157L17.8284 6.82843Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M17.8284 6.82843C18.4065 7.40649 18.6955 7.69552 18.8478 8.06306C19 8.4306 19 8.83935 19 9.65685L19 17C19 18.8856 19 19.8284 18.4142 20.4142C17.8284 21 16.8856 21 15 21H9C7.11438 21 6.17157 21 5.58579 20.4142C5 19.8284 5 18.8856 5 17L5 7C5 5.11438 5 4.17157 5.58579 3.58579C6.17157 3 7.11438 3 9 3H12.3431C13.1606 3 13.5694 3 13.9369 3.15224C14.3045 3.30448 14.5935 3.59351 15.1716 4.17157L17.8284 6.82843Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeJoin="Round" />
+                        <Path Data="M9 12H15" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                        <Path Data="M9 15H15" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="EditIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path Data="M13 21H21" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                        <Path
+                            Data="M20.0651 7.39423L7.09967 20.4114C6.72438 20.7882 6.21446 21 5.68265 21H4.00383C3.44943 21 3 20.5466 3 19.9922V18.2987C3 17.7696 3.20962 17.2621 3.58297 16.8873L16.5517 3.86681C19.5632 1.34721 22.5747 4.87462 20.0651 7.39423Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round"
+                            StrokeJoin="Round" />
+                        <Path Data="M15.3096 5.30981L18.7273 8.72755" Stroke="{TemplateBinding Foreground}"
+                              StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+                        <Path
+                            Data="M18.556 8.90942L7.09967 20.4114C6.72438 20.7882 6.21446 21 5.68265 21H4.00383C3.44943 21 3 20.5466 3 19.9922V18.2987C3 17.7696 3.20962 17.2621 3.58297 16.8873L15.0647 5.35974C15.0742 5.4062 15.0969 5.45049 15.1329 5.48653L18.5506 8.90426C18.5524 8.90601 18.5542 8.90773 18.556 8.90942Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="Element4Icon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path Data="M21 12H12V3H15.024C19.9452 3 21 4.05476 21 8.976V12Z"
+                              Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path Data="M3 15.024V12H12V21H8.976C4.05476 21 3 19.9452 3 15.024Z"
+                              Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M3 8.976C3 4.05476 4.05476 3 8.976 3H15.024C19.9452 3 21 4.05476 21 8.976V15.024C21 19.9452 19.9452 21 15.024 21H8.976C4.05476 21 3 19.9452 3 15.024V8.976Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                        <Path Data="M12 3V21" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                        <Path Data="M21 12L3 12" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="FolderIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path
+                            Data="M3 9.312C3 4.93757 3.93757 4 8.312 4H9.92963C10.5983 4 11.2228 4.3342 11.5937 4.8906L12.4063 6.1094C12.7772 6.6658 13.4017 7 14.0704 7C15.9647 7 17.8145 7 19.1258 7C20.1807 7 21.0128 7.82095 21.0029 8.8758C21.0013 9.05376 21 9.20638 21 9.312V14.688C21 19.0624 20.0624 20 15.688 20H8.312C3.93757 20 3 19.0624 3 14.688V9.312Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M3 9.312C3 4.93757 3.93757 4 8.312 4H9.92963C10.5983 4 11.2228 4.3342 11.5937 4.8906L12.4063 6.1094C12.7772 6.6658 13.4017 7 14.0704 7C15.9647 7 17.8145 7 19.1258 7C20.1807 7 21.0128 7.82095 21.0029 8.8758C21.0013 9.05376 21 9.20638 21 9.312V14.688C21 19.0624 20.0624 20 15.688 20H8.312C3.93757 20 3 19.0624 3 14.688V9.312Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="LinkedFolderIcon" TargetType="ContentControl" BasedOn="{StaticResource FolderIcon}">
+        <Setter Property="Foreground" Value="Black" />
+    </ControlTheme>
+    <ControlTheme x:Key="LinkIcon" TargetType="ContentControl">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path Data="M9 15L15 9 M7 13L5 15A3 3 0 0 0 9 19L12 16 M12 8L15 5A3 3 0 0 1 19 9L17 11"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="MonitorIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path
+                            Data="M3 7C3 5.11438 3 4.17157 3.58579 3.58579C4.17157 3 5.11438 3 7 3H12H17C18.8856 3 19.8284 3 20.4142 3.58579C21 4.17157 21 5.11438 21 7V10V13C21 14.8856 21 15.8284 20.4142 16.4142C19.8284 17 18.8856 17 17 17H12H7C5.11438 17 4.17157 17 3.58579 16.4142C3 15.8284 3 14.8856 3 13V10V7Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M3 7C3 5.11438 3 4.17157 3.58579 3.58579C4.17157 3 5.11438 3 7 3H12H17C18.8856 3 19.8284 3 20.4142 3.58579C21 4.17157 21 5.11438 21 7V10V13C21 14.8856 21 15.8284 20.4142 16.4142C19.8284 17 18.8856 17 17 17H12H7C5.11438 17 4.17157 17 3.58579 16.4142C3 15.8284 3 14.8856 3 13V10V7Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeJoin="Round" />
+                        <Path Data="M7 21H17" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                        <Path Data="M12 17V21" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="MoreIcon" TargetType="ContentControl">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path Data="M12 4V5 M12 11.5V12.5 M12 19V20" Stroke="{TemplateBinding Foreground}"
+                              StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="PauseIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path
+                            Data="M14 19L14 5C14 3.89543 14.8954 3 16 3L17 3C18.1046 3 19 3.89543 19 5L19 19C19 20.1046 18.1046 21 17 21L16 21C14.8954 21 14 20.1046 14 19Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M10 19L10 5C10 3.89543 9.10457 3 8 3L7 3C5.89543 3 5 3.89543 5 5L5 19C5 20.1046 5.89543 21 7 21L8 21C9.10457 21 10 20.1046 10 19Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M14 19L14 5C14 3.89543 14.8954 3 16 3L17 3C18.1046 3 19 3.89543 19 5L19 19C19 20.1046 18.1046 21 17 21L16 21C14.8954 21 14 20.1046 14 19Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round"
+                            StrokeJoin="Round" />
+                        <Path
+                            Data="M10 19L10 5C10 3.89543 9.10457 3 8 3L7 3C5.89543 3 5 3.89543 5 5L5 19C5 20.1046 5.89543 21 7 21L8 21C9.10457 21 10 20.1046 10 19Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round"
+                            StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="PlayIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path
+                            Data="M4 5.49683V18.5032C4 20.05 5.68077 21.0113 7.01404 20.227L18.0694 13.7239C19.384 12.9506 19.384 11.0494 18.0694 10.2761L7.01404 3.77296C5.68077 2.98869 4 3.95 4 5.49683Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M4 5.49683V18.5032C4 20.05 5.68077 21.0113 7.01404 20.227L18.0694 13.7239C19.384 12.9506 19.384 11.0494 18.0694 10.2761L7.01404 3.77296C5.68077 2.98869 4 3.95 4 5.49683Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round"
+                            StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="RefreshIcon" TargetType="ContentControl">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path Data="M20 6V11H15 M20 11A8 8 0 1 0 19 16" Stroke="{TemplateBinding Foreground}"
+                              StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="Setting2Icon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path
+                            Data="F0 M7.71297 5.1753C8.68625 5.62451 9.84239 5.1775 10.2547 4.18801C10.901 2.63687 13.0984 2.63687 13.7447 4.18801C14.157 5.1775 15.3132 5.62451 16.2864 5.1753C17.8968 4.43205 19.5676 6.10283 18.8243 7.71321C18.3751 8.68649 18.8221 9.84263 19.8116 10.2549C21.3628 10.9012 21.3628 13.0987 19.8116 13.745C18.8221 14.1573 18.3751 15.3134 18.8243 16.2867C19.5676 17.8971 17.8968 19.5678 16.2864 18.8246C15.3132 18.3754 14.157 18.8224 13.7447 19.8119C13.0984 21.363 10.901 21.363 10.2547 19.8119C9.84239 18.8224 8.68625 18.3754 7.71297 18.8246C6.10259 19.5678 4.4318 17.8971 5.17505 16.2867C5.62426 15.3134 5.17725 14.1573 4.18776 13.745C2.63663 13.0987 2.63663 10.9012 4.18776 10.2549C5.17725 9.84263 5.62426 8.68649 5.17505 7.71321C4.4318 6.10283 6.10259 4.43205 7.71297 5.1753ZM11.9997 8.74994C10.2048 8.74994 8.7497 10.205 8.7497 11.9999C8.7497 13.7949 10.2048 15.2499 11.9997 15.2499C13.7946 15.2499 15.2497 13.7949 15.2497 11.9999C15.2497 10.205 13.7946 8.74994 11.9997 8.74994Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M10.255 4.18806C9.84269 5.17755 8.68655 5.62456 7.71327 5.17535C6.10289 4.4321 4.4321 6.10289 5.17535 7.71327C5.62456 8.68655 5.17755 9.84269 4.18806 10.255C2.63693 10.9013 2.63693 13.0987 4.18806 13.745C5.17755 14.1573 5.62456 15.3135 5.17535 16.2867C4.4321 17.8971 6.10289 19.5679 7.71327 18.8246C8.68655 18.3754 9.84269 18.8224 10.255 19.8119C10.9013 21.3631 13.0987 21.3631 13.745 19.8119C14.1573 18.8224 15.3135 18.3754 16.2867 18.8246C17.8971 19.5679 19.5679 17.8971 18.8246 16.2867C18.3754 15.3135 18.8224 14.1573 19.8119 13.745C21.3631 13.0987 21.3631 10.9013 19.8119 10.255C18.8224 9.84269 18.3754 8.68655 18.8246 7.71327C19.5679 6.10289 17.8971 4.4321 16.2867 5.17535C15.3135 5.62456 14.1573 5.17755 13.745 4.18806C13.0987 2.63693 10.9013 2.63693 10.255 4.18806Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round"
+                            StrokeJoin="Round" />
+                        <Path
+                            Data="M15 12C15 13.6569 13.6569 15 12 15C10.3431 15 9 13.6569 9 12C9 10.3431 10.3431 9 12 9C13.6569 9 15 10.3431 15 12Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="StopIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path
+                            Data="M3 12C3 4.5885 4.5885 3 12 3C19.4115 3 21 4.5885 21 12C21 19.4115 19.4115 21 12 21C4.5885 21 3 19.4115 3 12Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M3 12C3 4.5885 4.5885 3 12 3C19.4115 3 21 4.5885 21 12C21 19.4115 19.4115 21 12 21C4.5885 21 3 19.4115 3 12Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="TrashIcon" TargetType="ContentControl">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path
+                            Data="M21 5.97998C17.67 5.64998 14.32 5.47998 10.98 5.47998C9 5.47998 7.02 5.57998 5.04 5.77998L3 5.97998"
+                            Stroke="{DynamicResource YardAccent}" StrokeThickness="1.5" />
+                        <Path
+                            Data="M8.5 4.97L8.72 3.66C8.88 2.71 9 2 10.69 2H13.31C15 2 15.13 2.75 15.28 3.67L15.5 4.97"
+                            Stroke="{DynamicResource YardAccent}" StrokeThickness="1.5" Opacity="0.34" />
+                        <Path
+                            Data="M18.8504 9.14014L18.2004 19.2101C18.0904 20.7801 18.0004 22.0001 15.2104 22.0001H8.79039C6.00039 22.0001 5.91039 20.7801 5.80039 19.2101L5.15039 9.14014"
+                            Stroke="{DynamicResource YardAccent}" StrokeThickness="1.5" />
+                        <Path Data="M10.3301 16.5H13.6601" Stroke="{DynamicResource YardAccent}" StrokeThickness="1.5"
+                              Opacity="0.34" />
+                        <Path Data="M9.5 12.5H14.5" Stroke="{DynamicResource YardAccent}" StrokeThickness="1.5"
+                              Opacity="0.34" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="SaveIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path
+                            Data="F0 M5.75 3.00924C4.66395 3.03684 4.02467 3.14691 3.58579 3.58579C3 4.17157 3 5.11438 3 7V17C3 18.8856 3 19.8284 3.58579 20.4142C4.17157 21 5.11438 21 7 21H17C18.8856 21 19.8284 21 20.4142 20.4142C21 19.8284 21 18.8856 21 17L21 9.95634C21 8.99563 21 8.51528 20.7966 8.09946C20.5933 7.68365 20.2141 7.38874 19.4558 6.79893L15.6548 3.84259C15.1181 3.4252 14.8498 3.21651 14.5343 3.10825C14.2268 3.00274 13.8961 3.00007 13.25 3V6C13.25 7.24264 12.2426 8.25 11 8.25H8C6.75736 8.25 5.75 7.24264 5.75 6V3.00924ZM8.75 15C8.75 13.2051 10.2051 11.75 12 11.75C13.7949 11.75 15.25 13.2051 15.25 15C15.25 16.7949 13.7949 18.25 12 18.25C10.2051 18.25 8.75 16.7949 8.75 15Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M19.4558 6.79893C20.2141 7.38874 20.5933 7.68365 20.7966 8.09946C21 8.51528 21 8.99563 21 9.95634L21 15V17C21 18.8856 21 19.8284 20.4142 20.4142C19.8284 21 18.8856 21 17 21H7C5.11438 21 4.17157 21 3.58579 20.4142C3 19.8284 3 18.8856 3 17V15L3 6C3 5.06812 3 4.60218 3.15224 4.23463C3.35523 3.74458 3.74458 3.35523 4.23463 3.15224C4.60218 3 5.06812 3 6 3V3H13H13.199C13.8788 3 14.2188 3 14.5343 3.10825C14.8498 3.21651 15.1181 3.4252 15.6548 3.84259L19.4558 6.79893Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeJoin="Round" />
+                        <Path
+                            Data="M15 15C15 16.6569 13.6569 18 12 18C10.3431 18 9 16.6569 9 15C9 13.3431 10.3431 12 12 12C13.6569 12 15 13.3431 15 15Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                        <Path Data="M6 3V6C6 7.10457 6.89543 8 8 8H11C12.1046 8 13 7.10457 13 6V3"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round"
+                              StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="CancelIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path
+                            Data="M21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                        <Path Data="M9 9L15 15" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                        <Path Data="M15 9L9 15" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="CheckIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path
+                            Data="M21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                        <Path
+                            Data="M9 12L10.6828 13.6828V13.6828C10.858 13.858 11.142 13.858 11.3172 13.6828V13.6828L15 10"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round"
+                            StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="FailureIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path
+                            Data="M21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                        <Path Data="M9 9L15 15" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                        <Path Data="M15 9L9 15" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="ChevronRightIcon" TargetType="ContentControl">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path Data="M9 5L16 12L9 19" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="ChevronDownIcon" TargetType="ContentControl">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path Data="M5 9L12 16L19 9" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="GripIcon" TargetType="ContentControl">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path Data="M9 5V6 M15 5V6 M9 11.5V12.5 M15 11.5V12.5 M9 18V19 M15 18V19"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="GroupFileAddIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path Data="M17.8284 6.82843C18.4065 7.40649 18.6955 7.69552 18.8478 8.06306C19 8.4306 19 8.83935 19 9.65685L19 17C19 18.8856 19 19.8284 18.4142 20.4142C17.8284 21 16.8856 21 15 21H9C7.11438 21 6.17157 21 5.58579 20.4142C5 19.8284 5 18.8856 5 17L5 7C5 5.11438 5 4.17157 5.58579 3.58579C6.17157 3 7.11438 3 9 3H12.3431C13.1606 3 13.5694 3 13.9369 3.15224C14.3045 3.30448 14.5935 3.59351 15.1716 4.17157L17.8284 6.82843Z"
+                              Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path Data="M17.8284 6.82843C18.4065 7.40649 18.6955 7.69552 18.8478 8.06306C19 8.4306 19 8.83935 19 9.65685L19 17C19 18.8856 19 19.8284 18.4142 20.4142C17.8284 21 16.8856 21 15 21H9C7.11438 21 6.17157 21 5.58579 20.4142C5 19.8284 5 18.8856 5 17L5 7C5 5.11438 5 4.17157 5.58579 3.58579C6.17157 3 7.11438 3 9 3H12.3431C13.1606 3 13.5694 3 13.9369 3.15224C14.3045 3.30448 14.5935 3.59351 15.1716 4.17157L17.8284 6.82843Z"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeJoin="Round" />
+                        <Path Data="M12 11L12 16"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+                        <Path Data="M14.5 13.5L9.5 13.5"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="GroupFileLinkIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path Data="M17.8284 6.82843C18.4065 7.40649 18.6955 7.69552 18.8478 8.06306C19 8.4306 19 8.83935 19 9.65685L19 17C19 18.8856 19 19.8284 18.4142 20.4142C17.8284 21 16.8856 21 15 21H9C7.11438 21 6.17157 21 5.58579 20.4142C5 19.8284 5 18.8856 5 17L5 7C5 5.11438 5 4.17157 5.58579 3.58579C6.17157 3 7.11438 3 9 3H12.3431C13.1606 3 13.5694 3 13.9369 3.15224C14.3045 3.30448 14.5935 3.59351 15.1716 4.17157L17.8284 6.82843Z"
+                              Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path Data="M17.8284 6.82843C18.4065 7.40649 18.6955 7.69552 18.8478 8.06306C19 8.4306 19 8.83935 19 9.65685L19 17C19 18.8856 19 19.8284 18.4142 20.4142C17.8284 21 16.8856 21 15 21H9C7.11438 21 6.17157 21 5.58579 20.4142C5 19.8284 5 18.8856 5 17L5 7C5 5.11438 5 4.17157 5.58579 3.58579C6.17157 3 7.11438 3 9 3H12.3431C13.1606 3 13.5694 3 13.9369 3.15224C14.3045 3.30448 14.5935 3.59351 15.1716 4.17157L17.8284 6.82843Z"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeJoin="Round" />
+                        <Path Data="M12 16L12 11"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+                        <Path Data="M9.5 14L11.5 16V16C11.7761 16.2761 12.2239 16.2761 12.5 16V16L14.5 14"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="GroupFileBrowseIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path Data="M8.312 4C3.93757 4 3 4.93757 3 9.312V14.688C3 18.4835 3.70583 19.6916 6.75 19.9449V16.312C6.75 15.2127 6.80858 14.3122 6.9708 13.5823C7.13365 12.8495 7.40426 12.2734 7.83881 11.8388C8.27336 11.4043 8.84952 11.1337 9.5823 10.9708C10.3122 10.8086 11.2127 10.75 12.312 10.75H21V9.312C21 9.20638 21.0013 9.05376 21.0029 8.8758C21.0128 7.82095 20.1807 7 19.1258 7H14.0704C13.4017 7 12.7772 6.6658 12.4063 6.1094L11.5937 4.8906C11.2228 4.3342 10.5983 4 9.92963 4H8.312Z"
+                              Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path Data="M3 9.312C3 4.93757 3.93757 4 8.312 4H9.92963C10.5983 4 11.2228 4.3342 11.5937 4.8906L12.4063 6.1094C12.7772 6.6658 13.4017 7 14.0704 7C15.9647 7 17.8145 7 19.1258 7C20.1807 7 21.0128 7.82095 21.0029 8.8758C21.0013 9.05376 21 9.20638 21 9.312V14.688C21 19.0624 20.0624 20 15.688 20H8.312C3.93757 20 3 19.0624 3 14.688V9.312Z"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeJoin="Round" />
+                        <Path Data="M21 11H17.688H12.312C7.93757 11 7 11.9376 7 16.312V19.5"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+</ResourceDictionary>

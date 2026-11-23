@@ -1,0 +1,32 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="ProcessYard.App.Workspace.DesktopShell">
+    <Grid>
+        <Grid x:Name="ShellContent" ColumnDefinitions="72,*">
+            <Border Classes="rail">
+                <StackPanel Margin="8,14" Spacing="8">
+                    <Button x:Name="AppsButton" Classes="nav selected" AutomationProperties.Name="Apps">
+                        <StackPanel Spacing="5">
+                            <ContentControl Theme="{StaticResource Element4Icon}" />
+                            <TextBlock Text="Apps" HorizontalAlignment="Center" FontSize="12" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="SettingsButton" Classes="nav" AutomationProperties.Name="Settings">
+                        <StackPanel Spacing="5">
+                            <ContentControl Theme="{StaticResource Setting2Icon}" />
+                            <TextBlock Text="Settings" HorizontalAlignment="Center" FontSize="12" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+            <ContentControl x:Name="Workspace" Grid.Column="1" HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch" />
+        </Grid>
+        <Border x:Name="Notice" Classes="card" IsVisible="False" IsHitTestVisible="False"
+                HorizontalAlignment="Right" VerticalAlignment="Bottom" MaxWidth="380" Margin="16">
+            <TextBlock x:Name="NoticeText" TextWrapping="Wrap" />
+        </Border>
+        <ContentControl x:Name="Prompt" IsVisible="False" HorizontalContentAlignment="Stretch"
+                        VerticalContentAlignment="Stretch" />
+    </Grid>
+</UserControl>

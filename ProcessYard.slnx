@@ -1,0 +1,15 @@
+<Solution>
+    <Project Path="ProcessYard.Core/ProcessYard.Core.csproj"/>
+    <Project Path="ProcessYard.Windows/ProcessYard.Windows.csproj"/>
+    <Project Path="ProcessYard.Automation/ProcessYard.Automation.csproj"/>
+    <Folder Name="/tests/">
+        <Project Path="tests/ProcessYard.Automation.Tests/ProcessYard.Automation.Tests.csproj"/>
+        <Project Path="tests/ProcessYard.Core.Tests/ProcessYard.Core.Tests.csproj"/>
+        <Project Path="tests/ProcessYard.Windows.IntegrationTests/ProcessYard.Windows.IntegrationTests.csproj"/>
+    </Folder>
+    <Folder Name="/tests/Fixtures/">
+        <Project Path="tests/Fixtures/ProcessYard.TestConsole/ProcessYard.TestConsole.csproj"/>
+        <Project Path="tests/Fixtures/ProcessYard.TestWindow/ProcessYard.TestWindow.csproj"/>
+    </Folder>
+    <Project Path="ProcessYard.App/ProcessYard.App.csproj"/>
+</Solution>

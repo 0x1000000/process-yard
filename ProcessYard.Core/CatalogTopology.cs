@@ -1,0 +1,143 @@
+using System.Collections.Immutable;
+
+namespace ProcessYard.Core;
+
+public sealed record StartOccurrence(Entry Occurrence, Entry Target, ImmutableArray<Group> Prerequisites);
+
+public sealed record StartBranch(bool Parallel, ImmutableArray<StartBranch> Children, StartOccurrence? Work);
+
+public sealed class CatalogTopology(Catalog catalog)
+{
+    private static readonly StringComparer Ids = StringComparer.OrdinalIgnoreCase;
+    private readonly Dictionary<string, Group> _groups = catalog.Groups.ToDictionary(static group => group.Id, Ids);
+    private readonly Dictionary<string, Entry> _entries = catalog.Applications.ToDictionary(static entry => entry.Id, Ids);
+
+    private readonly ILookup<string?, Group> _groupsByParent = catalog.Groups.ToLookup(
+        static group => group.GroupBehavior?.GroupId,
+        Ids
+    );
+
+    private readonly ILookup<string?, Entry> _entriesByParent = catalog.Applications.ToLookup(
+        static entry => entry.GroupBehavior?.GroupId,
+        Ids
+    );
+
+    public StartOccurrence IndividualStart(string id) => this.Resolve(this._entries[id]);
+
+    public static string SharedStepId(Group group, Preparation step) => $"{group.Id}:{step.Id}";
+
+    public static IEnumerable<Preparation> SharedSteps(StartOccurrence work) => work.Prerequisites.SelectMany(static group
+        => group.PreparationSteps.IsDefaultOrEmpty
+            ? []
+            : group.PreparationSteps.Where(static step => step.Enabled)
+                .Select(step => step with { Id = SharedStepId(group, step), Name = $"{group.Name} · {step.Name}" })
+    );
+
+    public StartBranch FolderStart(string? id = null)
+    {
+        return this.StartFolder(id is null ? null : this._groups[id].Id, false);
+    }
+
+    public ImmutableArray<Entry> FolderStopTargets(string? id, bool unconditional = false)
+    {
+        if (id is not null)
+        {
+            id = this._groups[id].Id;
+        }
+
+        var seen = new HashSet<string>(Ids);
+        return Enumerate(id).ToImmutableArray();
+
+        IEnumerable<Entry> Enumerate(string? parent)
+        {
+            foreach (var group in this._groupsByParent[parent])
+            {
+                if (!unconditional && group.GroupBehavior?.IncludeInFolderActions == false)
+                {
+                    continue;
+                }
+
+                foreach (var target in Enumerate(group.Id))
+                {
+                    yield return target;
+                }
+            }
+
+            foreach (var occurrence in this._entriesByParent[parent])
+            {
+                var target = this.Target(occurrence);
+                if (seen.Add(target.Id))
+                {
+                    yield return target;
+                }
+            }
+        }
+    }
+
+    internal IEnumerable<StartOccurrence> OrderedOccurrences(string? parent = null)
+    {
+        foreach (var group in this._groupsByParent[parent])
+        {
+            foreach (var work in this.OrderedOccurrences(group.Id))
+            {
+                yield return work;
+            }
+        }
+
+        foreach (var entry in this._entriesByParent[parent])
+        {
+            yield return this.Resolve(entry);
+        }
+    }
+
+    private StartBranch StartFolder(string? id, bool parallel)
+    {
+        var children = ImmutableArray.CreateBuilder<StartBranch>();
+        foreach (var group in this._groupsByParent[id])
+        {
+            if (group.GroupBehavior?.IncludeInFolderActions != false)
+            {
+                children.Add(this.StartFolder(group.Id, group.GroupBehavior?.AllowParallelStart == true));
+            }
+        }
+
+        foreach (var occurrence in this._entriesByParent[id])
+        {
+            if (occurrence.GroupBehavior?.IncludeInFolderActions != false)
+            {
+                children.Add(new(occurrence.GroupBehavior?.AllowParallelStart == true, [], this.Resolve(occurrence)));
+            }
+        }
+
+        return new(parallel, children.ToImmutable(), null);
+    }
+
+    private StartOccurrence Resolve(Entry occurrence)
+    {
+        var prerequisites = ImmutableArray.CreateBuilder<Group>();
+        if (occurrence.GroupBehavior?.DisregardGroupSteps != true)
+        {
+            var parent = occurrence.GroupBehavior?.GroupId;
+            while (parent is not null)
+            {
+                var group = this._groups[parent];
+                if (!group.PreparationSteps.IsDefaultOrEmpty && group.PreparationSteps.Any(static step => step.Enabled))
+                {
+                    prerequisites.Add(group);
+                }
+
+                if (group.GroupBehavior?.DisregardGroupSteps == true)
+                {
+                    break;
+                }
+
+                parent = group.GroupBehavior?.GroupId;
+            }
+        }
+
+        prerequisites.Reverse();
+        return new(occurrence, this.Target(occurrence), prerequisites.ToImmutable());
+    }
+
+    private Entry Target(Entry occurrence) => occurrence.TargetId is { } id ? this._entries[id] : occurrence;
+}

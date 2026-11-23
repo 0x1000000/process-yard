@@ -1,0 +1,1308 @@
+using System.Collections.Immutable;
+using ProcessYard.Core.Logs;
+using ProcessYard.Core.Transitions;
+
+namespace ProcessYard.Core.Runtime;
+
+public sealed class RuntimeManager : IAsyncDisposable
+{
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, StartOperation> _restartingTargets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _deletingTargets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _sharedStart = new(1);
+    private readonly Dictionary<string, Run> _runs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Target> _targets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, List<StartOperation>> _operations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, StartOperation> _lastPreparation = new(StringComparer.OrdinalIgnoreCase);
+    private readonly CatalogStore catalog;
+    private readonly IProcessRunner runner;
+    private readonly ManagerSettings settings;
+    private readonly Dictionary<string, (LogWatch Definition, LogMonitor Monitor)> _logs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<Task> _retiredLogs = [];
+    private TaskCompletionSource _runtimeChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool _disposed;
+
+    public RuntimeManager(CatalogStore catalog, IProcessRunner runner, ManagerSettings settings)
+    {
+        this.catalog = catalog;
+        this.runner = runner;
+        this.settings = settings;
+        catalog.Committed += this.UpdateWatches;
+        this.UpdateWatches();
+    }
+
+    internal Task WaitForRuntimeChangeAsync(CancellationToken cancellationToken)
+    {
+        lock (this._gate)
+        {
+            return this._runtimeChanged.Task.WaitAsync(cancellationToken);
+        }
+    }
+
+    public LogObservation? ReadLog(string id, int maxLines = 20)
+    {
+        if (maxLines is < OutputReadLimits.MinLines or > OutputReadLimits.MaxLogLines)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxLines));
+        }
+
+        var document = this.catalog.Current;
+        var entry = Find(document, id);
+        if (entry is null)
+        {
+            return null;
+        }
+
+        lock (this._gate)
+        {
+            if (!this._logs.TryGetValue(Key(TargetOf(document, entry)), out var watch))
+            {
+                return new(
+                    "disabled",
+                    null,
+                    0,
+                    null,
+                    [],
+                    0,
+                    false
+                );
+            }
+
+            var observation = watch.Monitor.Current;
+            return observation with { Lines = observation.Lines.TakeLast(maxLines).ToImmutableArray() };
+        }
+    }
+
+    public RunSnapshot? Get(string id)
+    {
+        var document = this.catalog.Current;
+        var entry = Find(document, id);
+        if (entry is null)
+        {
+            return null;
+        }
+
+        lock (this._gate)
+        {
+            return this.ReadSnapshot(document, entry);
+        }
+    }
+
+    public RunSnapshot? Describe(string id)
+    {
+        lock (this._gate)
+        {
+            var document = this.catalog.Current;
+            if (!document.Applications.Any(entry => Ids.Equals(entry.Id, id)))
+            {
+                return null;
+            }
+
+            var work = new CatalogTopology(document).IndividualStart(id);
+            var snapshot = this.ReadSnapshot(document, work.Occurrence);
+            var target = this._targets.GetValueOrDefault(Key(work.Target));
+            var definition = this.ActiveDefinition(work.Target);
+            var shared = this._lastPreparation.GetValueOrDefault(Key(work.Occurrence));
+            var steps = new List<StepObservation>();
+            foreach (var step in CatalogTopology.SharedSteps(work))
+            {
+                steps.Add(ObserveStep(step.Id, step.Name, false, shared?.GroupOutput.GetValueOrDefault(step.Id)));
+            }
+
+            foreach (var step in definition.PreparationSteps.IsDefault ? [] : definition.PreparationSteps)
+            {
+                steps.Add(ObserveStep(step.Id, step.Name, false, target?.Buffers.GetValueOrDefault(step.Id)));
+            }
+
+            var launch = definition.RunApplication ? definition.LaunchStep : null;
+            if (launch is not null)
+            {
+                steps.Add(
+                    ObserveStep(launch.Id, launch.Name, true, target?.Buffers.GetValueOrDefault(launch.Id), snapshot.State)
+                );
+            }
+
+            var log = this._logs.TryGetValue(Key(work.Target), out var watch)
+                ? watch.Monitor.Current with { Lines = [] }
+                : new LogObservation(
+                    "disabled",
+                    null,
+                    0,
+                    null,
+                    [],
+                    0,
+                    false
+                );
+            return snapshot with
+            {
+                Steps = steps.ToArray(),
+                OutputMonitoringMode = launch?.EffectiveMonitoring ?? MonitoringMode.None,
+                StartupTimeoutSeconds = launch?.EffectiveMonitoring == MonitoringMode.StartupReadiness
+                    ? launch.StartupTimeoutSeconds
+                    : null,
+                LogWatch = log
+            };
+        }
+    }
+
+    public ImmutableArray<Preparation> GetSharedPreparationSteps(string id)
+    {
+        var document = this.catalog.Current;
+        if (!document.Applications.Any(entry => Ids.Equals(entry.Id, id)))
+        {
+            return [];
+        }
+
+        return CatalogTopology.SharedSteps(new CatalogTopology(document).IndividualStart(id)).ToImmutableArray();
+    }
+
+    public OutputPage? ReadOutput(string id, string stepId, long? after = null, int limit = OutputReadLimits.DefaultStepLines)
+    {
+        if (limit is < OutputReadLimits.MinLines or > OutputReadLimits.MaxStepLines)
+        {
+            throw new ArgumentOutOfRangeException(nameof(limit));
+        }
+
+        lock (this._gate)
+        {
+            if (!this.TryGetOutput(id, stepId, out var buffer, out var targetId))
+            {
+                return null;
+            }
+
+            var page = buffer?.Read(after, limit) ?? new([], null, null, false);
+            return targetId is not null && page.Entries.Any(line => line.TargetId != targetId)
+                ? page with { Entries = page.Entries.Select(line => line with { TargetId = targetId }).ToImmutableArray() }
+                : page;
+        }
+    }
+
+    public bool ClearOutput(string id, string stepId)
+    {
+        lock (this._gate)
+        {
+            if (!this.TryGetOutput(id, stepId, out var buffer, out _))
+            {
+                return false;
+            }
+
+            buffer?.Clear();
+            return true;
+        }
+    }
+
+    public async Task<TransitionResult<RunSnapshot>?> WaitForStatusAsync(
+        string id,
+        IEnumerable<ProcessState> states,
+        long? after,
+        TimeSpan timeout,
+        CancellationToken cancellationToken)
+    {
+        var document = this.catalog.Current;
+        var entry = Find(document, id);
+        if (entry is null)
+        {
+            return null;
+        }
+
+        TransitionHistory<HistoricalSnapshot> history;
+        lock (this._gate)
+        {
+            history = this.GetTarget(TargetOf(document, entry)).History;
+        }
+
+        var result = await history.WaitAsync(states, after, timeout, cancellationToken);
+        if (result.Observation is not { } observation)
+        {
+            return new(result.Outcome, null);
+        }
+
+        var historical = observation.Snapshot;
+        var shared = historical.SharedSteps.GetValueOrDefault(Key(entry)) ?? [];
+        var snapshot = historical.Target with
+        {
+            Id = entry.Id, TargetId = TargetOf(document, entry).Id, Steps = [.. shared, .. historical.Target.Steps ?? []]
+        };
+        return new(result.Outcome, new(observation.Sequence, observation.State, snapshot, observation.Exited));
+    }
+
+    public Task DeleteEntryAsync(string id, CancellationToken cancellationToken = default)
+        => this.DeleteEntryAsync(id, expectedLink: null, cancellationToken);
+
+    public async Task DeleteEntryAsync(string id, bool? expectedLink, CancellationToken cancellationToken = default)
+    {
+        string? reserved = null;
+        try
+        {
+            await this.catalog.CommitAsync(id,
+                document =>
+                {
+                    lock (this._gate)
+                    {
+                        if (expectedLink is { } link &&
+                            (Find(document, id) is not { } entry || (entry.TargetId is not null) != link))
+                        {
+                            throw new KeyNotFoundException($"Unknown catalog ID '{id}' for the requested kind.");
+                        }
+
+                        return CatalogEdits.DeleteEntry(
+                            document,
+                            id,
+                            targetId =>
+                            {
+                                var key = Key(Find(document, targetId)!);
+                                if (this._runs.ContainsKey(key) || this._operations.ContainsKey(key) ||
+                                    this._restartingTargets.ContainsKey(key) || !this._deletingTargets.Add(key))
+                                {
+                                    return true;
+                                }
+
+                                reserved = key;
+                                return false;
+                            }
+                        );
+                    }
+                },
+                cancellationToken
+            );
+        }
+        finally
+        {
+            if (reserved is not null)
+            {
+                lock (this._gate)
+                {
+                    this._deletingTargets.Remove(reserved);
+                    if (!this.catalog.Current.Applications.Any(entry => Ids.Equals(Key(entry), reserved)))
+                    {
+                        this._targets.Remove(reserved);
+                    }
+                }
+            }
+        }
+    }
+
+    public Task DeleteGroupAsync(string id, CancellationToken cancellationToken = default)
+        => this.catalog.DeleteGroupAsync(id, this.DrainGroupFileAsync, cancellationToken);
+
+    public Task ReloadGroupFileAsync(Guid registrationId, CancellationToken cancellationToken = default)
+        => this.catalog.ChangeGroupFileAsync(registrationId, true, this.DrainGroupFileAsync, cancellationToken);
+
+    public Task UnlinkGroupFileAsync(Guid registrationId, CancellationToken cancellationToken = default)
+        => this.catalog.ChangeGroupFileAsync(registrationId, false, this.DrainGroupFileAsync, cancellationToken);
+
+    public Task SaveLinkedRootAsync(Guid registrationId, Group group, string groupNamespace, Catalog expectedSource,
+        CancellationToken cancellationToken = default)
+        => this.catalog.ChangeGroupFileAsync(registrationId, false, this.DrainGroupFileAsync, cancellationToken,
+            groupNamespace, group, expectedSource);
+
+    public async Task<WorkResult> StartAsync(string id)
+    {
+        var topology = new CatalogTopology(this.catalog.Current);
+        var occurrence = topology.IndividualStart(id);
+        var result = await this.StartBranchAsync(new(false, [], occurrence), occurrence.Prerequisites.IsEmpty ? null : topology);
+        return result.IsEmpty ? new(false, "Start was cancelled.") : result[^1].Result;
+    }
+
+    public Task<ImmutableArray<StartObservation>> StartFolderAsync(string? id = null)
+        => this.StartBranchAsync(new CatalogTopology(this.catalog.Current).FolderStart(id));
+
+    public Task StopAsync(string id)
+        => this.StopTargetsAsync([Key(new CatalogTopology(this.catalog.Current).IndividualStart(id).Target)]);
+
+    public Task StopFolderAsync(string? id = null) => this.StopTargetsAsync(
+        id is null ? null : new CatalogTopology(this.catalog.Current).FolderStopTargets(id).Select(Key)
+    );
+
+    public async Task<WorkResult> RestartAsync(string id)
+    {
+        var topology = new CatalogTopology(this.catalog.Current);
+        var occurrence = topology.IndividualStart(id);
+        var targetId = Key(occurrence.Target);
+        using var cancellation = new CancellationTokenSource();
+        var restart = new StartOperation(cancellation);
+        lock (this._gate)
+        {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
+            if (this._deletingTargets.Contains(targetId) || this._operations.ContainsKey(targetId) ||
+                this._runs.TryGetValue(targetId, out var run) && run.Cancellation.IsCancellationRequested ||
+                !this._restartingTargets.TryAdd(targetId, restart))
+            {
+                return new(false, "The target is already stopping or has another lifecycle operation pending.");
+            }
+        }
+
+        try
+        {
+            await this.StopTargetsAsync([targetId], restart);
+            var result = await this.StartBranchAsync(
+                new(false, [], occurrence),
+                occurrence.Prerequisites.IsEmpty ? null : topology,
+                cancellation.Token
+            );
+            return result.IsEmpty ? new(false, "Restart was cancelled.") : result[^1].Result;
+        }
+        finally
+        {
+            lock (this._gate)
+            {
+                this._restartingTargets.Remove(targetId);
+                restart.Completion.TrySetResult();
+            }
+        }
+    }
+
+    public async Task<ImmutableArray<StartObservation>> RestartActiveAsync(string? id = null)
+    {
+        var branch = new CatalogTopology(this.catalog.Current).FolderStart(id);
+        var selected = new Dictionary<string, Entry>(Ids);
+        using var cancellation = new CancellationTokenSource();
+        var reservation = new StartOperation(cancellation);
+        StartBranch? restart;
+        lock (this._gate)
+        {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
+            restart = SelectActive(branch);
+            foreach (var targetId in selected.Keys)
+            {
+                this._restartingTargets.Add(targetId, reservation);
+            }
+        }
+
+        if (restart is null)
+        {
+            return [];
+        }
+
+        try
+        {
+            await this.StopTargetsAsync(selected.Keys, reservation);
+            return await this.StartBranchAsync(restart, restartToken: cancellation.Token);
+        }
+        finally
+        {
+            lock (this._gate)
+            {
+                foreach (var targetId in selected.Keys)
+                {
+                    this._restartingTargets.Remove(targetId);
+                }
+
+                reservation.Completion.TrySetResult();
+            }
+        }
+
+        StartBranch? SelectActive(StartBranch candidate)
+        {
+            if (candidate.Work is { } work)
+            {
+                if (!this._runs.TryGetValue(Key(work.Target), out var run) || run.Cancellation.IsCancellationRequested ||
+                    this._restartingTargets.ContainsKey(Key(work.Target)) || this._operations.ContainsKey(Key(work.Target)))
+                {
+                    return null;
+                }
+
+                selected.TryAdd(Key(work.Target), work.Target);
+                return candidate;
+            }
+
+            var children = candidate.Children.Select(SelectActive).OfType<StartBranch>().ToImmutableArray();
+            return children.IsEmpty ? null : candidate with { Children = children };
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Task[] completions;
+        lock (this._gate)
+        {
+            this._disposed = true;
+            this.catalog.Committed -= this.UpdateWatches;
+            this._retiredLogs.AddRange(this._logs.Values.Select(static watch => watch.Monitor.DisposeAsync().AsTask()));
+            this._logs.Clear();
+            var operations = this._operations.Values.SelectMany(static items => items)
+                .Concat(this._restartingTargets.Values)
+                .Distinct()
+                .ToArray();
+            completions = operations
+                .SelectMany(static operation => new[] { operation.Cancellation.CancelAsync(), operation.Completion.Task })
+                .Concat(this._runs.Values.SelectMany(static run => new[] { run.Cancellation.CancelAsync(), run.Completion.Task }))
+                .Concat(this._retiredLogs)
+                .ToArray();
+        }
+
+        await Task.WhenAll(completions);
+    }
+
+    private async Task DrainGroupFileAsync(Catalog? source, Func<Task> publish)
+    {
+        var keys = source?.Applications.Where(static entry => entry.TargetId is null).Select(Key).ToArray() ?? [];
+        Run[] active;
+        lock (this._gate)
+        {
+            if (keys.Any(this._deletingTargets.Contains))
+            {
+                throw new InvalidOperationException("An application in the group is already being removed.");
+            }
+
+            this._deletingTargets.UnionWith(keys);
+            active = keys.Where(this._runs.ContainsKey).Select(key => this._runs[key]).ToArray();
+        }
+
+        try
+        {
+            await this.StopTargetsAsync(keys);
+            if (active.FirstOrDefault(static run => run.StopFailure is not null)?.StopFailure is { } failure)
+            {
+                throw new InvalidOperationException($"A process could not be stopped: {failure}");
+            }
+
+            await publish();
+        }
+        finally
+        {
+            lock (this._gate)
+            {
+                this._deletingTargets.ExceptWith(keys);
+                var current = this.catalog.Current.Applications.Select(Key).ToHashSet(Ids);
+                foreach (var key in keys.Where(key => !current.Contains(key)))
+                {
+                    this._targets.Remove(key);
+                    this._lastPreparation.Remove(key);
+                }
+            }
+        }
+    }
+
+    private RunSnapshot ReadSnapshot(Catalog document, Entry entry)
+    {
+        var targetEntry = TargetOf(document, entry);
+        var targetId = Key(targetEntry);
+        var snapshot = this._targets.TryGetValue(targetId, out var target)
+            ? target.Snapshot with { Id = entry.Id, TargetId = targetEntry.Id }
+            : new RunSnapshot(
+                entry.Id,
+                targetEntry.Id,
+                ProcessState.Stopped,
+                null,
+                null,
+                0
+            );
+        if (this._lastPreparation.TryGetValue(Key(entry), out var last) &&
+            last.PrerequisiteFailures.TryGetValue(Key(entry), out var failure))
+        {
+            snapshot = snapshot with { Activity = RunSnapshot.GroupPreparationFailedActivity, StatusHint = failure };
+        }
+
+        if (!this._operations.TryGetValue(targetId, out var operations))
+        {
+            return snapshot;
+        }
+
+        var waiting = operations.FirstOrDefault(operation => operation.Waiting.Contains(Key(entry)));
+        if (waiting is null)
+        {
+            return snapshot;
+        }
+
+        var restoring = waiting.Restoring.Contains(Key(entry));
+        var preparing = waiting.Requirements[Key(entry)].Any(group => waiting.PreparingGroups.Contains(group.Id));
+        return snapshot with
+        {
+            IsScheduled = true,
+            Activity = restoring ? "Pending restoration" : preparing ? "Preparing group" : "Scheduled",
+            StatusHint = restoring || preparing ? "Stopping this row cancels the shared start operation." : null
+        };
+    }
+
+    private async Task<WorkResult> PrepareGroupAsync(StartOperation operation, Group group, CancellationToken cancellationToken)
+    {
+        lock (this._gate)
+        {
+            operation.PreparingGroups.Add(group.Id);
+            this.SignalRuntimeChange();
+        }
+
+        try
+        {
+            return await RunStepsAsync();
+        }
+        finally
+        {
+            lock (this._gate)
+            {
+                operation.PreparingGroups.Remove(group.Id);
+                this.SignalRuntimeChange();
+            }
+        }
+
+        async Task<WorkResult> RunStepsAsync()
+        {
+            foreach (var step in group.PreparationSteps.IsDefault
+                         ? []
+                         : group.PreparationSteps.Where(static step => step.Enabled))
+            {
+                var stepId = CatalogTopology.SharedStepId(group, step);
+                var execution = this.CreateStep(group.Id, stepId);
+                lock (this._gate)
+                {
+                    operation.GroupOutput.Add(stepId, execution);
+                }
+
+                var result = await this.RunPreparationAsync(this.catalog.ResolvePreparation(group.Id, step), execution, cancellationToken);
+                if (result is not (null or 0))
+                {
+                    return new(false, $"Group step '{step.Name}' exited with code {result}.");
+                }
+            }
+
+            return new(true);
+        }
+    }
+
+    private async Task<WorkResult> StartTargetAsync(
+        StartOperation operation,
+        StartOccurrence occurrence,
+        CancellationToken cancellationToken)
+    {
+        var entry = occurrence.Target;
+        while (true)
+        {
+            Run run;
+            bool joinsStartup;
+            lock (this._gate)
+            {
+                ObjectDisposedException.ThrowIf(this._disposed, this);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (this._deletingTargets.Contains(Key(entry)))
+                {
+                    return new(false, "The application is being removed or reloaded.");
+                }
+
+                this._runs.TryGetValue(Key(entry), out var active);
+                if (active is null)
+                {
+                    var target = this.GetTarget(entry);
+                    target.Definition = entry;
+                    target.Buffers.Clear();
+                    run = new(occurrence);
+                    this._runs.Add(Key(entry), run);
+                    target.Snapshot = target.Snapshot with
+                    {
+                        StartedAt = DateTimeOffset.UtcNow,
+                        FinishedAt = null,
+                        Activity = entry.RunApplication ? null : "Running script"
+                    };
+                    this.Publish(target, ProcessState.Preparing);
+                    _ = Task.Run(() => this.ExecuteAsync(entry, target, run));
+                }
+                else
+                {
+                    run = active;
+                }
+
+                joinsStartup = active is null || (entry.RunApplication && !run.Cancellation.IsCancellationRequested &&
+                                                  this.GetTarget(entry).Snapshot.State is not (ProcessState.Completed
+                                                      or ProcessState.Failed or ProcessState.Stopped));
+                if (joinsStartup)
+                {
+                    operation.Waiting.Remove(Key(occurrence.Occurrence));
+                    this.SignalRuntimeChange();
+                }
+            }
+
+            if (joinsStartup)
+            {
+                return await AwaitStartup(run, cancellationToken);
+            }
+
+            await run.Completion.Task.WaitAsync(cancellationToken);
+        }
+    }
+
+    private async Task<ImmutableArray<StartObservation>> StartBranchAsync(
+        StartBranch branch,
+        CatalogTopology? sharedStartTopology = null,
+        CancellationToken restartToken = default)
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(restartToken);
+        var operation = new StartOperation(cancellation);
+        var remainingByTarget = new Dictionary<string, int>(Ids);
+        lock (this._gate)
+        {
+            if (cancellation.IsCancellationRequested)
+            {
+                return [];
+            }
+
+            ObjectDisposedException.ThrowIf(this._disposed, this);
+            var occurrences = SelectOccurrences(branch).ToArray();
+            var existingTargets = this.catalog.Current.Applications.Select(Key).ToHashSet(Ids);
+            if (occurrences.Any(work
+                    => this._deletingTargets.Contains(Key(work.Target)) || !existingTargets.Contains(Key(work.Target))
+                ))
+            {
+                return occurrences.Select(static work => new StartObservation(
+                            work,
+                            new(false, "A selected target was removed or is being removed."),
+                            null
+                        )
+                    )
+                    .ToImmutableArray();
+            }
+
+            Register(occurrences);
+        }
+
+        var ownsCoordination = false;
+        try
+        {
+            if (sharedStartTopology is not null && branch.Work is { } requested)
+            {
+                await this._sharedStart.WaitAsync(cancellation.Token);
+                ownsCoordination = true;
+                Task[] peerCleanup;
+                lock (this._gate)
+                {
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    var peers = this.AffectedPeers(sharedStartTopology, requested);
+                    Register(peers.Select(static peer => peer.Work));
+                    operation.Restoring.UnionWith(peers.Select(static peer => Key(peer.Work.Occurrence)));
+                    this.SignalRuntimeChange();
+                    peerCleanup = peers.SelectMany(peer => this.StopRun(Key(peer.Work.Target), peer.Run)).ToArray();
+                    if (peers.Length > 0)
+                    {
+                        branch = new(
+                            false,
+                            [.. peers.Select(static peer => new StartBranch(false, [], peer.Work)), branch],
+                            null
+                        );
+                    }
+                }
+
+                await Task.WhenAll(peerCleanup);
+            }
+
+            return await new StartScheduler(new OperationExecutor(this, operation), RecordPrerequisiteFailure).RunAsync(
+                branch,
+                cancellation.Token
+            );
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            return [];
+        }
+        finally
+        {
+            lock (this._gate)
+            {
+                foreach (var target in remainingByTarget.Keys)
+                {
+                    RemoveRegistration(target);
+                }
+
+                operation.Completion.TrySetResult();
+                this.SignalRuntimeChange();
+            }
+
+            if (ownsCoordination)
+            {
+                this._sharedStart.Release();
+            }
+        }
+
+        void RecordPrerequisiteFailure(StartObservation failure)
+        {
+            lock (this._gate)
+            {
+                var id = Key(failure.Work.Occurrence);
+                operation.PrerequisiteFailures[id] = failure.Result.Detail ?? "A required group step did not succeed.";
+                operation.Waiting.Remove(id);
+                var target = Key(failure.Work.Target);
+                if (--remainingByTarget[target] == 0)
+                {
+                    remainingByTarget.Remove(target);
+                    RemoveRegistration(target);
+                }
+
+                this.SignalRuntimeChange();
+            }
+        }
+
+        void Register(IEnumerable<StartOccurrence> occurrences)
+        {
+            foreach (var occurrence in occurrences)
+            {
+                this._lastPreparation[Key(occurrence.Occurrence)] = operation;
+                operation.Waiting.Add(Key(occurrence.Occurrence));
+                operation.Requirements[Key(occurrence.Occurrence)] = occurrence.Prerequisites;
+                var target = Key(occurrence.Target);
+                var remaining = remainingByTarget.GetValueOrDefault(target);
+                remainingByTarget[target] = remaining + 1;
+                if (remaining != 0)
+                {
+                    continue;
+                }
+
+                if (!this._operations.TryGetValue(target, out var operations))
+                {
+                    operations = [];
+                    this._operations.Add(target, operations);
+                }
+
+                operations.Add(operation);
+            }
+
+            this.SignalRuntimeChange();
+        }
+
+        void RemoveRegistration(string target)
+        {
+            var operations = this._operations[target];
+            operations.Remove(operation);
+            if (operations.Count == 0)
+            {
+                this._operations.Remove(target);
+            }
+        }
+    }
+
+    private (StartOccurrence Work, Run Run)[] AffectedPeers(CatalogTopology topology, StartOccurrence requested)
+    {
+        var sharedGroups = requested.Prerequisites.Select(static group => group.Id).ToHashSet(Ids);
+        return topology.OrderedOccurrences()
+            .Where(work => !Ids.Equals(work.Target.Id, requested.Target.Id) &&
+                           work.Prerequisites.Any(group => sharedGroups.Contains(group.Id))
+            )
+            .Select(work => (Work: work, Run: this._runs.GetValueOrDefault(Key(work.Target))))
+            .Where(peer => peer.Run is { } run && Ids.Equals(Key(run.Occurrence.Occurrence), Key(peer.Work.Occurrence)) &&
+                           !run.Cancellation.IsCancellationRequested && IsLive(this.GetTarget(peer.Work.Target).Snapshot.State)
+            )
+            .Select(static peer => (peer.Work, peer.Run!))
+            .ToArray();
+    }
+
+    private static bool IsLive(ProcessState state) => state is ProcessState.Running or ProcessState.AwaitingStartupKeyword
+        or ProcessState.StartupTimedOut or ProcessState.Processing or ProcessState.WaitingAfterSuccess
+        or ProcessState.WaitingAfterFailure;
+
+    private IEnumerable<Task> StopRun(string targetId, Run run)
+    {
+        if (!run.Cancellation.IsCancellationRequested)
+        {
+            this.Publish(this._targets[targetId], ProcessState.Stopping);
+        }
+
+        return [run.Cancellation.CancelAsync(), run.Completion.Task];
+    }
+
+    private async Task StopTargetsAsync(IEnumerable<string>? targets, StartOperation? exempt = null)
+    {
+        var cleanup = new List<Task>();
+        lock (this._gate)
+        {
+            // The root action includes owned work accepted under a previously committed catalog.
+            foreach (var targetId in targets ?? this._runs.Keys.Concat(this._operations.Keys)
+                         .Concat(this._restartingTargets.Keys)
+                         .Distinct(Ids))
+            {
+                if (this._restartingTargets.TryGetValue(targetId, out var restart) && !ReferenceEquals(exempt, restart))
+                {
+                    cleanup.Add(restart.Cancellation.CancelAsync());
+                    cleanup.Add(restart.Completion.Task);
+                }
+
+                if (this._operations.TryGetValue(targetId, out var operations))
+                {
+                    cleanup.AddRange(
+                        operations.SelectMany(static operation
+                            => new[] { operation.Cancellation.CancelAsync(), operation.Completion.Task }
+                        )
+                    );
+                }
+
+                if (this._runs.TryGetValue(targetId, out var run))
+                {
+                    cleanup.AddRange(this.StopRun(targetId, run));
+                }
+            }
+        }
+
+        await Task.WhenAll(cleanup);
+    }
+
+    private async Task ExecuteAsync(Entry entry, Target target, Run run)
+    {
+        var ranLocalStep = false;
+        StepRun? launchRun = null;
+        var token = run.Cancellation.Token;
+        try
+        {
+            foreach (var step in entry.PreparationSteps.IsDefault ? [] : entry.PreparationSteps)
+            {
+                if (!step.Enabled)
+                {
+                    continue;
+                }
+
+                token.ThrowIfCancellationRequested();
+                ranLocalStep = true;
+                var exit = await this.RunPreparationAsync(this.catalog.ResolvePreparation(entry.Id, step), this.Capture(target, step.Id), token);
+                if (exit is not (null or 0))
+                {
+                    Finish(ProcessState.Failed, exit, $"Preparation step '{step.Name}' exited with code {exit}.");
+                    return;
+                }
+            }
+
+            if (!entry.RunApplication)
+            {
+                Finish(ProcessState.Stopped);
+                return;
+            }
+
+            var launch = entry.LaunchStep ?? throw new InvalidOperationException("Launch settings are required.");
+            launchRun = this.Capture(target, launch.Id);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            Task timer = Task.CompletedTask;
+            try
+            {
+                var exit = await this.runner.LaunchAsync(
+                    this.catalog.ResolveLaunch(entry.Id, launch),
+                    () =>
+                    {
+                        lock (this._gate)
+                        {
+                            if (token.IsCancellationRequested)
+                            {
+                                return;
+                            }
+
+                            var initial = launch.EffectiveMonitoring switch
+                            {
+                                MonitoringMode.None => ProcessState.Running,
+                                MonitoringMode.ContinuousProcessing => ProcessState.Processing,
+                                MonitoringMode.StartupReadiness => ProcessState.AwaitingStartupKeyword,
+                                _ => throw new InvalidOperationException("Unsupported monitoring mode.")
+                            };
+                            this.Publish(target, initial);
+                            if (initial == ProcessState.AwaitingStartupKeyword)
+                            {
+                                timer = ObserveReadinessDeadlineAsync();
+                            }
+                            else
+                            {
+                                run.Startup.TrySetResult(new(true));
+                            }
+                        }
+                    },
+                    (stream, text) =>
+                    {
+                        launchRun.Append(stream, text);
+                        lock (this._gate)
+                        {
+                            if (!token.IsCancellationRequested &&
+                                OutputMarkers.Observe(launch, target.Snapshot.State, stream, text) is { } next)
+                            {
+                                this.Publish(target, next);
+                                if (next == ProcessState.Running)
+                                {
+                                    run.Startup.TrySetResult(new(true));
+                                }
+                            }
+                        }
+                    },
+                    token
+                );
+                Finish(
+                    exit == 0 ? ProcessState.Completed : ProcessState.Failed,
+                    exit,
+                    exit == 0 ? null : $"Process exited with code {exit}."
+                );
+            }
+            finally
+            {
+                await deadline.CancelAsync();
+                await timer;
+            }
+
+            async Task ObserveReadinessDeadlineAsync()
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(launch.StartupTimeoutSeconds!.Value), deadline.Token);
+                    lock (this._gate)
+                    {
+                        if (target.Snapshot.State == ProcessState.AwaitingStartupKeyword)
+                        {
+                            this.Publish(target, ProcessState.StartupTimedOut);
+                            run.Startup.TrySetResult(new(false, "The startup keyword was not observed before the deadline."));
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+                {
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            Finish(ProcessState.Stopped, failure: "Start was cancelled.");
+        }
+        catch (Exception exception)
+        {
+            if (token.IsCancellationRequested)
+            {
+                run.StopFailure = exception.Message;
+            }
+
+            Finish(ProcessState.Failed, failure: exception.Message);
+        }
+        finally
+        {
+            lock (this._gate)
+            {
+                this._runs.Remove(Key(entry));
+                run.Cancellation.Dispose();
+                run.Completion.TrySetResult();
+            }
+        }
+
+        void Finish(ProcessState state, int? exit = null, string? failure = null)
+        {
+            lock (this._gate)
+            {
+                launchRun?.Finish(state, exit);
+                var scriptResult = target.Snapshot.ScriptResult;
+                if (!entry.RunApplication && ranLocalStep)
+                {
+                    scriptResult = token.IsCancellationRequested ? ScriptRunResult.Cancelled :
+                        state == ProcessState.Failed ? ScriptRunResult.Failed : ScriptRunResult.Succeeded;
+                }
+
+                target.Snapshot = target.Snapshot with
+                {
+                    FinishedAt = DateTimeOffset.UtcNow, Activity = null, ScriptResult = scriptResult
+                };
+                this.Publish(target, state, exit, failure, exited: true);
+                run.Startup.TrySetResult(new(failure is null, failure));
+            }
+        }
+    }
+
+    private StepRun Capture(Target target, string stepId)
+    {
+        lock (this._gate)
+        {
+            var step = this.CreateStep(target.Snapshot.TargetId, stepId);
+            target.Buffers[stepId] = step;
+            return step;
+        }
+    }
+
+    private StepRun CreateStep(string targetId, string id)
+        => new(new(targetId, id, this.settings.RetainedLines, this.settings.RetainedCharacters));
+
+    private async Task<int?> RunPreparationAsync(Preparation definition, StepRun step, CancellationToken token)
+    {
+        try
+        {
+            var exit = await this.runner.PrepareAsync(definition, step.Append, token);
+            lock (this._gate)
+            {
+                step.Finish(exit is null or 0 ? ProcessState.Completed : ProcessState.Failed, exit);
+            }
+
+            return exit;
+        }
+        catch
+        {
+            lock (this._gate)
+            {
+                step.Finish(token.IsCancellationRequested ? ProcessState.Stopped : ProcessState.Failed, null);
+            }
+
+            throw;
+        }
+    }
+
+    private static StepObservation ObserveStep(
+        string id,
+        string name,
+        bool isLaunch,
+        StepRun? step,
+        ProcessState launchState = ProcessState.Stopped)
+    {
+        var page = step?.Output.Read(limit: 1);
+        return new(
+            id,
+            name,
+            isLaunch,
+            step is null ? ProcessState.Stopped : isLaunch && step.FinishedAt is null ? launchState : step.State,
+            step?.StartedAt,
+            step?.FinishedAt,
+            step?.ExitCode,
+            page is { Entries.IsEmpty: false },
+            page?.Truncated == true
+        );
+    }
+
+    private void UpdateWatches()
+    {
+        lock (this._gate)
+        {
+            if (this._disposed)
+            {
+                return;
+            }
+
+            var desired = this.catalog.Current.Applications
+                .Where(static entry => entry.TargetId is null && entry.WatchLog && entry.LogWatch is not null)
+                .ToDictionary(Key, entry => entry.LogWatch! with
+                {
+                    Folder = this.catalog.ResolveSourcePath(entry.Id, entry.LogWatch.Folder)!
+                }, Ids);
+            foreach (var (id, existing) in this._logs.ToArray())
+            {
+                if (!desired.TryGetValue(id, out var definition) || definition != existing.Definition)
+                {
+                    this._logs.Remove(id);
+                    this._retiredLogs.Add(existing.Monitor.DisposeAsync().AsTask());
+                }
+            }
+
+            this._retiredLogs.RemoveAll(static task => task.IsCompletedSuccessfully);
+            foreach (var (id, definition) in desired)
+            {
+                if (!this._logs.ContainsKey(id))
+                {
+                    this._logs.Add(id, (definition, new(definition, this.settings.RetainedCharacters)));
+                }
+            }
+        }
+    }
+
+    private static Entry? Find(Catalog document, string id)
+        => document.Applications.FirstOrDefault(entry => Ids.Equals(entry.Id, id));
+
+    private static Entry TargetOf(Catalog document, Entry entry) => entry.TargetId is { } id ? Find(document, id)! : entry;
+
+    private static string Key(Entry entry) => CatalogEntryIdentity.Get(entry);
+
+    private Target GetTarget(Entry entry)
+    {
+        var key = Key(entry);
+        if (!this._targets.TryGetValue(key, out var target))
+        {
+            target = new(entry.Id, key);
+            this._targets.Add(key, target);
+        }
+
+        return target;
+    }
+
+    private static readonly StringComparer Ids = StringComparer.OrdinalIgnoreCase;
+
+    private static Task<WorkResult> AwaitStartup(Run run, CancellationToken token) => run.Startup.Task.WaitAsync(token);
+
+    private static IEnumerable<StartOccurrence> SelectOccurrences(StartBranch branch)
+        => branch.Work is { } work ? [work] : branch.Children.SelectMany(SelectOccurrences);
+
+    private bool TryGetOutput(string id, string stepId, out OutputBuffer? buffer, out string? targetId)
+    {
+        buffer = null;
+        targetId = null;
+        var document = this.catalog.Current;
+        if (!document.Applications.Any(entry => Ids.Equals(entry.Id, id)))
+        {
+            return false;
+        }
+
+        var work = new CatalogTopology(document).IndividualStart(id);
+        if (CatalogTopology.SharedSteps(work).Any(step => Ids.Equals(step.Id, stepId)))
+        {
+            if (this._lastPreparation.TryGetValue(Key(work.Occurrence), out var operation))
+            {
+                buffer = operation.GroupOutput.GetValueOrDefault(stepId)?.Output;
+            }
+
+            return true;
+        }
+
+        if (this._targets.TryGetValue(Key(work.Target), out var target) && target.Buffers.TryGetValue(stepId, out var captured))
+        {
+            buffer = captured.Output;
+            targetId = work.Target.Id;
+            return true;
+        }
+
+        var definition = this.ActiveDefinition(work.Target);
+        return (!definition.PreparationSteps.IsDefaultOrEmpty &&
+                definition.PreparationSteps.Any(step => Ids.Equals(step.Id, stepId))) ||
+               Ids.Equals(definition.LaunchStep?.Id, stepId);
+    }
+
+    private Entry ActiveDefinition(Entry configured)
+        => this._runs.TryGetValue(Key(configured), out var run) ? run.Occurrence.Target : configured;
+
+    private sealed class OperationExecutor(RuntimeManager manager, StartOperation operation) : IStartExecutor
+    {
+        public Task<WorkResult> PrepareGroupAsync(Group group, CancellationToken cancellationToken)
+            => manager.PrepareGroupAsync(operation, group, cancellationToken);
+
+        public Task<WorkResult> StartTargetAsync(StartOccurrence occurrence, CancellationToken cancellationToken)
+            => manager.StartTargetAsync(operation, occurrence, cancellationToken);
+    }
+
+    private void Publish(Target target, ProcessState state, int? exit = null, string? failure = null, bool exited = false)
+    {
+        target.Snapshot = target.Snapshot with
+        {
+            State = state, ExitCode = exit, Failure = failure, TransitionSequence = target.Snapshot.TransitionSequence + 1
+        };
+        var document = this.catalog.Current;
+        var definition = target.Definition;
+        var steps = new List<StepObservation>();
+        var launch = definition is { RunApplication: true } ? definition.LaunchStep : null;
+        if (definition is { PreparationSteps.IsDefaultOrEmpty: false })
+        {
+            foreach (var preparation in definition.PreparationSteps)
+            {
+                steps.Add(ObserveStep(preparation.Id, preparation.Name, false, target.Buffers.GetValueOrDefault(preparation.Id)));
+            }
+        }
+
+        if (launch is not null)
+        {
+            steps.Add(ObserveStep(launch.Id, launch.Name, true, target.Buffers.GetValueOrDefault(launch.Id), state));
+        }
+
+        var shared = new Dictionary<string, StepObservation[]>(Ids);
+        if (definition is not null)
+        {
+            foreach (var entry in document.Applications)
+            {
+                if (!Ids.Equals(Key(TargetOf(document, entry)), target.Key) ||
+                    !this._lastPreparation.TryGetValue(Key(entry), out var operation) ||
+                    !operation.Requirements.TryGetValue(Key(entry), out var groups) || groups.IsEmpty)
+                {
+                    continue;
+                }
+
+                var applicable = new StartOccurrence(entry, definition, groups);
+                shared.Add(
+                    Key(entry),
+                    CatalogTopology.SharedSteps(applicable)
+                        .Select(step => ObserveStep(step.Id, step.Name, false, operation.GroupOutput.GetValueOrDefault(step.Id)))
+                        .ToArray()
+                );
+            }
+        }
+
+        var log = this._logs.TryGetValue(target.Key, out var watch)
+            ? watch.Monitor.Current with { Lines = [] }
+            : new LogObservation(
+                "disabled",
+                null,
+                0,
+                null,
+                [],
+                0,
+                false
+            );
+        var detailed = target.Snapshot with
+        {
+            Steps = steps.ToArray(),
+            OutputMonitoringMode = launch?.EffectiveMonitoring ?? MonitoringMode.None,
+            StartupTimeoutSeconds = launch?.EffectiveMonitoring == MonitoringMode.StartupReadiness
+                ? launch.StartupTimeoutSeconds
+                : null,
+            LogWatch = log
+        };
+        target.History.Publish(state, new(detailed, shared), exited);
+        this.SignalRuntimeChange();
+    }
+
+    private void SignalRuntimeChange()
+    {
+        var previous = this._runtimeChanged;
+        this._runtimeChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        previous.TrySetResult();
+    }
+
+    private sealed class StepRun(OutputBuffer output)
+    {
+        internal OutputBuffer Output { get; } = output;
+
+        internal DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
+
+        internal DateTimeOffset? FinishedAt { get; private set; }
+
+        internal ProcessState State { get; private set; } = ProcessState.Preparing;
+
+        internal int? ExitCode { get; private set; }
+
+        internal void Append(OutputStream stream, string text) => this.Output.Append(stream, text, DateTimeOffset.UtcNow);
+
+        internal void Finish(ProcessState state, int? exitCode)
+        {
+            this.State = state;
+            this.ExitCode = exitCode;
+            this.FinishedAt = DateTimeOffset.UtcNow;
+        }
+    }
+
+    private sealed class StartOperation(CancellationTokenSource cancellation)
+    {
+        internal CancellationTokenSource Cancellation { get; } = cancellation;
+
+        internal Dictionary<string, StepRun> GroupOutput { get; } = new(Ids);
+
+        internal Dictionary<string, ImmutableArray<Group>> Requirements { get; } = new(Ids);
+
+        internal Dictionary<string, string> PrerequisiteFailures { get; } = new(Ids);
+
+        internal HashSet<string> Waiting { get; } = new(Ids);
+
+        internal HashSet<string> Restoring { get; } = new(Ids);
+
+        internal HashSet<string> PreparingGroups { get; } = new(Ids);
+
+        internal TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed class Run(StartOccurrence occurrence)
+    {
+        internal StartOccurrence Occurrence { get; } = occurrence;
+
+        internal string? StopFailure { get; set; }
+
+        internal CancellationTokenSource Cancellation { get; } = new();
+
+        internal TaskCompletionSource<WorkResult> Startup { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed record HistoricalSnapshot(RunSnapshot Target, IReadOnlyDictionary<string, StepObservation[]> SharedSteps);
+
+    private sealed class Target(string id, string key)
+    {
+        internal string Key { get; } = key;
+
+        internal RunSnapshot Snapshot { get; set; } = new(
+            id,
+            id,
+            ProcessState.Stopped,
+            null,
+            null,
+            0
+        );
+
+        internal Entry? Definition { get; set; }
+
+        internal TransitionHistory<HistoricalSnapshot> History { get; } = new();
+
+        internal Dictionary<string, StepRun> Buffers { get; } = new(Ids);
+    }
+}

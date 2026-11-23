@@ -1,0 +1,780 @@
+using System.Diagnostics;
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using ProcessYard.App.Editors;
+using ProcessYard.App.Hosting;
+using ProcessYard.App.Output;
+using ProcessYard.App.Settings;
+using ProcessYard.Core;
+using ProcessYard.Core.Preferences;
+using ProcessYard.Core.Runtime;
+using ProcessYard.Core.Transitions;
+using Xunit;
+using DesktopApp = ProcessYard.App.Workspace.DesktopApp;
+using DesktopShell = ProcessYard.App.Workspace.DesktopShell;
+
+namespace ProcessYard.Windows.IntegrationTests;
+
+public sealed class DesktopLifecycleTests
+{
+    [Fact]
+    public async Task ClosingDashboardKeepsFixtureRunningAndExplicitExitStopsIt()
+    {
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+            {
+                try
+                {
+                    ExerciseDesktop();
+                    completed.TrySetResult();
+                }
+                catch (Exception exception)
+                {
+                    completed.TrySetException(exception);
+                }
+            }
+        ) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(40));
+    }
+
+    private static void ExerciseDesktop()
+    {
+        var directory = Directory.CreateTempSubdirectory("ProcessYardDesktopTest");
+        ManagerOwner? owner = null;
+        Process? fixture = null;
+        try
+        {
+            var settings = ManagerSession.SettingsPath(directory.FullName);
+            var executable = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Console", "ProcessYard.TestConsole.exe");
+            var session = ManagerSession.OpenAsync(directory.FullName, new WindowsProcessRunner(executable))
+                .GetAwaiter()
+                .GetResult();
+            owner = new ManagerOwner(session, null, new());
+            var launch = new Launch(
+                "launch",
+                "Launch",
+                executable,
+                ["hold", "ignore"],
+                Monitoring: MonitoringMode.StartupReadiness,
+                StartupKeyword: new("ready:"),
+                StartupTimeoutSeconds: 10
+            );
+            var originalLog = Path.Combine(directory.FullName, "original.log");
+            File.WriteAllLines(originalLog, LogLines("original"));
+            File.SetLastWriteTimeUtc(originalLog, DateTime.UtcNow.AddMinutes(-1));
+            session.Catalog.CommitAsync(_ => new(
+                        [],
+                        [
+                            new(
+                                "fixture",
+                                "Desktop fixture",
+                                null,
+                                null,
+                                [new("prepare", "Prepare", "Write-Output 'fixture prepared'")],
+                                LaunchStep: launch,
+                                WatchLog: true,
+                                LogWatch: new(
+                                    "watch",
+                                    directory.FullName,
+                                    "*.log",
+                                    PollingSeconds: 0,
+                                    RetainedLines: 50,
+                                    Primary: true
+                                )
+                            )
+                        ]
+                    )
+                )
+                .GetAwaiter()
+                .GetResult();
+            new DesktopPreferences(Width: 900, Height: 600, Maximized: true).Save(
+                Path.Combine(directory.FullName, "desktop.json")
+            );
+            var app = new DesktopApp(owner, settings, startupError: null, ManagerSession.DefaultCatalogPath(directory.FullName));
+            Exception? failure = null;
+            Dispatcher.UIThread.Post(
+                async () =>
+                {
+                    try
+                    {
+                        // Avalonia's shared text decorations must be created on the desktop dispatcher.
+                        AnsiOutputStyleTests.KeepsUnicodeAndHidesTerminalControlsInDisplayAndCopy();
+                        AnsiOutputStyleTests.RendersColorsAcrossLinesAndResetsToStreamDefaults();
+
+                        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                        var lifetime = Assert.IsAssignableFrom<IClassicDesktopStyleApplicationLifetime>(app.ApplicationLifetime);
+                        Assert.DoesNotContain(lifetime.Windows, static window => window.IsVisible);
+                        var tray = Assert.Single(Assert.IsType<TrayIcons>(app.GetValue(TrayIcon.IconsProperty)));
+                        Assert.True(tray.IsVisible);
+                        ClickTray(tray, "Open");
+                        var window = Assert.IsType<Window>(lifetime.MainWindow);
+                        Assert.True(window.IsVisible);
+                        Assert.Equal(WindowState.Normal, window.WindowState);
+                        Assert.True(window.Width > 900);
+                        var workspace = Assert.Single(
+                            window.GetVisualDescendants().OfType<ScrollViewer>(),
+                            viewer => viewer.Name == "DashboardWorkspace"
+                        );
+                        var initialWidth = window.Width;
+                        var workspaceFits = workspace.Bounds.Width >= 944;
+                        var catalogPane = Assert.Single(
+                            window.GetVisualDescendants().OfType<Border>(),
+                            border => border.Name == "ApplicationCatalog"
+                        );
+                        var catalogWidth = catalogPane.Bounds.Width;
+                        window.Width = window.MinWidth;
+                        await WaitUntilAsync(() => workspace.ScrollBarMaximum.X > 0, deadline.Token);
+                        Assert.Equal(catalogWidth, catalogPane.Bounds.Width, precision: 2);
+                        var content = Assert.IsType<Border>(workspace.Content);
+                        var beforeScroll = content.TranslatePoint(default, workspace)?.X;
+                        Assert.NotNull(beforeScroll);
+                        workspace.Offset = new Vector(100, 0);
+                        await WaitUntilAsync(() => content.TranslatePoint(default, workspace)?.X < beforeScroll, deadline.Token);
+                        window.Width = initialWidth;
+                        if (workspaceFits)
+                        {
+                            await WaitUntilAsync(() => workspace.ScrollBarMaximum.X == 0, deadline.Token);
+                            Assert.Equal(0, workspace.Offset.X, precision: 2);
+                        }
+
+                        Assert.NotEqual(nint.Zero, window.TryGetPlatformHandle()?.Handle ?? nint.Zero);
+                        Assert.Equal(
+                            [
+                                "Open", "|", "Desktop fixture", "|", "Appearance", "Lifecycle notifications", "|",
+                                "Settings", "|", "Exit"
+                            ],
+                            TrayLabels(tray)
+                        );
+                        Assert.True(TrayItem(tray.Menu!, "Desktop fixture", "Start").IsEnabled);
+                        Assert.False(TrayItem(tray.Menu!, "Desktop fixture", "Stop").IsEnabled);
+                        await VerifyManagerSettingsAsync(window, session.Settings, settings, deadline.Token);
+                        ClickTray(tray, "Settings");
+                        Button? McpButton() => window.GetVisualDescendants().OfType<Button>()
+                            .SingleOrDefault(static button => Equals(button.Content, "MCP interactions"));
+                        await WaitUntilAsync(() => McpButton() is not null, deadline.Token);
+                        McpButton()!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        Assert.IsType<McpInteractionPage>(Assert.IsType<DesktopShell>(window.Content).Page);
+                        await WaitUntilAsync(
+                            () => window.GetVisualDescendants()
+                                .OfType<Button>()
+                                .Any(button => Avalonia.Automation.AutomationProperties.GetName(button) == "Back"),
+                            deadline.Token
+                        );
+                        Assert.Same(window, Assert.Single(lifetime.Windows));
+                        Click(window, "Back");
+                        await WaitUntilAsync(
+                            () => Assert.IsType<DesktopShell>(window.Content).Page is SettingsPage,
+                            deadline.Token
+                        );
+                        Click(window, "Apps");
+                        await WaitUntilAsync(
+                            () => window.GetVisualDescendants()
+                                .OfType<Button>()
+                                .Any(button => Avalonia.Automation.AutomationProperties.GetName(button) ==
+                                               "Desktop fixture, Stopped"
+                                ),
+                            deadline.Token
+                        );
+                        Click(window, "Desktop fixture, Stopped");
+                        await VerifyCatalogEditingAsync(window, lifetime, session, directory.FullName, deadline.Token);
+                        var beforeStart = session.Runtime.Get("fixture")!.TransitionSequence;
+                        Click(window, "Start");
+
+                        var result = await session.Runtime.WaitForStatusAsync(
+                            "fixture",
+                            [ProcessState.Running],
+                            beforeStart,
+                            TimeSpan.FromSeconds(10),
+                            deadline.Token
+                        );
+                        Assert.Equal(WaitOutcome.Matched, result?.Outcome);
+                        while (!window.GetVisualDescendants()
+                                   .OfType<Button>()
+                                   .Any(static button
+                                       => Avalonia.Automation.AutomationProperties.GetName(button) == "Desktop fixture, Running"
+                                   ))
+                        {
+                            await Task.Delay(25, deadline.Token);
+                        }
+
+                        var output = Assert.Single(window.GetVisualDescendants().OfType<RuntimeOutputPanel>());
+                        var tabs = Assert.Single(output.GetVisualDescendants().OfType<TabControl>());
+                        var scroll = Assert.Single(
+                            output.GetVisualDescendants().OfType<ScrollViewer>(),
+                            static viewer => viewer.Content is SelectableTextBlock
+                        );
+                        var text = Assert.IsType<SelectableTextBlock>(scroll.Content);
+                        Assert.Equal(Color.Parse("#101824"), Assert.IsAssignableFrom<ISolidColorBrush>(scroll.Background).Color);
+                        var appearance = Assert.Single(
+                            tray.Menu!.Items.OfType<NativeMenuItem>(),
+                            item => item.Header == "Appearance"
+                        );
+                        foreach (var theme in new[] { "Warm Light", "Dark", "Light", "System" })
+                        {
+                            var item = Assert.Single(
+                                appearance.Menu!.Items.OfType<NativeMenuItem>(),
+                                option => option.Header == theme
+                            );
+                            ((INativeMenuItemExporterEventsImplBridge)item).RaiseClicked();
+                            Assert.True(item.IsChecked);
+                            Assert.Equal(theme, DesktopPreferences.Load(Path.Combine(directory.FullName, "desktop.json")).Theme);
+                            Assert.Equal(
+                                Color.Parse("#101824"),
+                                Assert.IsAssignableFrom<ISolidColorBrush>(scroll.Background).Color
+                            );
+                        }
+
+                        await WaitUntilAsync(
+                            () => tabs.SelectedIndex == 1 &&
+                                  text.Text == string.Join(Environment.NewLine, LogLines("original")) && AtTail(),
+                            deadline.Token
+                        );
+                        var metadata = Assert.Single(
+                            output.GetVisualDescendants().OfType<SelectableTextBlock>(),
+                            note => note.Text == $"watching · {originalLog}"
+                        );
+                        metadata.SelectAll();
+                        Assert.Equal($"watching · {originalLog}", metadata.SelectedText);
+                        metadata.ClearSelection();
+                        Click(window, "Pause follow");
+                        scroll.Offset = new Vector(0, scroll.ScrollBarMaximum.Y / 2);
+                        var pausedOffset = scroll.Offset.Y;
+                        Assert.True(pausedOffset > 0);
+                        Assert.False(AtTail());
+
+                        var rotatedLog = Path.Combine(directory.FullName, "rotated.log");
+                        await File.WriteAllLinesAsync(rotatedLog, LogLines("rotated"), deadline.Token);
+                        await WaitUntilAsync(
+                            () => text.Text == string.Join(Environment.NewLine, LogLines("rotated")),
+                            deadline.Token
+                        );
+                        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+                        Assert.Equal(pausedOffset, scroll.Offset.Y, precision: 2);
+                        Click(window, "Resume follow");
+                        await WaitUntilAsync(AtTail, deadline.Token);
+
+                        await session.Catalog.CommitAsync(
+                            catalog =>
+                            {
+                                var entry = Assert.Single(catalog.Applications);
+                                return CatalogEdits.SaveEntry(
+                                    catalog,
+                                    entry with { LaunchStep = launch with { Id = "next-launch", Name = "Next launch" } },
+                                    entry.Id
+                                );
+                            },
+                            deadline.Token
+                        );
+                        await WaitUntilAsync(
+                            () => window.GetVisualDescendants()
+                                .OfType<RuntimeOutputPanel>()
+                                .Any(panel => !ReferenceEquals(panel, output)),
+                            deadline.Token
+                        );
+                        output = Assert.Single(window.GetVisualDescendants().OfType<RuntimeOutputPanel>());
+                        tabs = Assert.Single(output.GetVisualDescendants().OfType<TabControl>());
+                        scroll = Assert.Single(
+                            output.GetVisualDescendants().OfType<ScrollViewer>(),
+                            static viewer => viewer.Content is SelectableTextBlock
+                        );
+                        text = Assert.IsType<SelectableTextBlock>(scroll.Content);
+                        var consoleSource = Assert.Single(output.GetVisualDescendants().OfType<ComboBox>());
+                        Assert.Equal(
+                            ["Prep 1 · Prepare", "Main run · Launch"],
+                            consoleSource.Items.Select(static item => item?.ToString())
+                        );
+                        Assert.Equal("Main run · Launch", consoleSource.SelectedItem?.ToString());
+                        Assert.Equal("Console output source", Avalonia.Automation.AutomationProperties.GetName(consoleSource));
+                        fixture = ReadFixture("launch");
+                        window.Close();
+                        Assert.False(window.IsVisible);
+                        Assert.False(fixture.HasExited);
+                        Assert.Equal(ProcessState.Running, session.Runtime.Get("fixture")?.State);
+                        Assert.True(File.Exists(Path.Combine(directory.FullName, "desktop.json")));
+
+                        var previous = session.Runtime.Get("fixture")!.TransitionSequence;
+                        await WaitUntilAsync(() => TrayItem(tray.Menu!, "Desktop fixture", "Stop").IsEnabled, deadline.Token);
+                        Assert.False(TrayItem(tray.Menu, "Desktop fixture", "Start").IsEnabled);
+                        ClickTray(tray, "Desktop fixture", "Stop");
+                        var stopped = await session.Runtime.WaitForStatusAsync(
+                            "fixture",
+                            [ProcessState.Stopped],
+                            previous,
+                            TimeSpan.FromSeconds(10),
+                            deadline.Token
+                        );
+                        Assert.Equal(WaitOutcome.Matched, stopped?.Outcome);
+                        await fixture.WaitForExitAsync(deadline.Token);
+                        Assert.False(window.IsVisible);
+                        fixture.Dispose();
+                        fixture = null;
+
+                        ClickTray(tray, "Open");
+                        Assert.True(window.IsVisible);
+                        tabs.SelectedIndex = 0;
+                        const string managerMessage
+                            = "[Manager] Graceful console shutdown failed; terminating the owned process tree.";
+                        await WaitUntilAsync(
+                            () => text.Inlines?.OfType<Avalonia.Controls.Documents.Run>()
+                                .Any(line => line.Text == managerMessage) == true,
+                            deadline.Token
+                        );
+                        var managerLine = Assert.Single(
+                            text.Inlines!.OfType<Avalonia.Controls.Documents.Run>(),
+                            line => line.Text == managerMessage
+                        );
+                        Assert.Equal(FontWeight.Bold, managerLine.FontWeight);
+                        previous = session.Runtime.Get("fixture")!.TransitionSequence;
+                        await WaitUntilAsync(() => TrayItem(tray.Menu!, "Desktop fixture", "Start").IsEnabled, deadline.Token);
+                        Assert.False(TrayItem(tray.Menu, "Desktop fixture", "Stop").IsEnabled);
+                        ClickTray(tray, "Desktop fixture", "Start");
+                        var restarted = await session.Runtime.WaitForStatusAsync(
+                            "fixture",
+                            [ProcessState.Running],
+                            previous,
+                            TimeSpan.FromSeconds(10),
+                            deadline.Token
+                        );
+                        Assert.Equal(WaitOutcome.Matched, restarted?.Outcome);
+                        await WaitUntilAsync(
+                            () => consoleSource.SelectedItem?.ToString() == "Main run · Next launch" &&
+                                  text.Text?.StartsWith("[Stdout] ready:", StringComparison.Ordinal) == true,
+                            deadline.Token
+                        );
+                        fixture = ReadFixture("next-launch");
+                        await VerifyDeleteNavigationAsync(window, lifetime, session, tray, deadline.Token);
+                        Assert.False(fixture.HasExited);
+                        await session.Catalog.CommitAsync(static _ => new([], []), deadline.Token);
+                        string[] emptyTray = ["Open", "|", "Appearance", "Lifecycle notifications", "|", "Settings", "|", "Exit"];
+                        await WaitUntilAsync(() => TrayLabels(tray).SequenceEqual(emptyTray), deadline.Token);
+                        ClickTray(tray, "Exit");
+
+                        Process ReadFixture(string step)
+                        {
+                            var ready = Assert.Single(session.Runtime.ReadOutput("fixture", step)!.Entries).Text;
+                            Assert.StartsWith("ready:", ready);
+                            return Process.GetProcessById(int.Parse(ready.AsSpan("ready:".Length), CultureInfo.InvariantCulture));
+                        }
+
+                        bool AtTail() => scroll.Extent.Height > scroll.Viewport.Height &&
+                                         Math.Abs(scroll.Offset.Y - (scroll.Extent.Height - scroll.Viewport.Height)) < 1;
+                    }
+                    catch (Exception exception)
+                    {
+                        failure = exception;
+                        if (app.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+                        {
+                            Dispatcher.UIThread.Post(() => desktop.Shutdown());
+                        }
+                    }
+                },
+                DispatcherPriority.Background
+            );
+
+            AppBuilder.Configure(() => app).UsePlatformDetect().StartWithClassicDesktopLifetime([]);
+            if (failure is not null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+            }
+
+            Assert.True(fixture?.HasExited == true);
+        }
+        finally
+        {
+            fixture?.Dispose();
+            owner?.DisposeAfterDesktopExit();
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static string[] LogLines(string generation) =>
+    [
+        $"{generation} first", .. Enumerable.Repeat("repeated log line", 48), $"{generation} last"
+    ];
+
+    private static async Task VerifyDeleteNavigationAsync(
+        Window window,
+        IClassicDesktopStyleApplicationLifetime lifetime,
+        ManagerSession session,
+        TrayIcon tray,
+        CancellationToken token)
+    {
+        var scratch = new Entry(
+            "scratch",
+            "Scratch script",
+            null,
+            new("scratch-group"),
+            [
+                new("prepare", "Prepare", "Write-Output 'scratch prepared'; Start-Sleep -Seconds 3"),
+                new("silent", "Silent failure", "Start-Sleep -Seconds 3; exit 1")
+            ],
+            LaunchStep: Assert.Single(session.Catalog.Current.Applications).LaunchStep
+        );
+        var group = new Group("scratch-group", "Scratch group", null, []);
+        var nested = new Group("nested-group", "Nested group", new(group.Id), []);
+        await session.Catalog.CommitAsync(
+            catalog => CatalogEdits.SaveEntry(
+                CatalogEdits.SaveGroup(CatalogEdits.SaveGroup(catalog, group), nested),
+                scratch with { GroupBehavior = new(nested.Id) }),
+            token
+        );
+        await WaitUntilAsync(
+            () => tray.Menu!.Items.OfType<NativeMenuItem>().Any(item => item.Header == "Scratch group"),
+            token
+        );
+        Assert.True(TrayItem(tray.Menu!, "Scratch group", "Nested group", "Start included").IsEnabled);
+        Assert.True(TrayItem(tray.Menu!, "Scratch group", "Nested group", "Scratch script", "Start").IsEnabled);
+        await session.Catalog.CommitAsync(
+            catalog => CatalogEdits.SaveEntry(catalog, scratch, scratch.Id),
+            token
+        );
+        await WaitUntilAsync(() => VisibleButton("Expand Scratch group") is not null, token);
+        var groupChoice = Assert.Single(
+            window.GetVisualDescendants().OfType<Button>(),
+            static button => button.Classes.Contains("tree-choice") &&
+                             Avalonia.Automation.AutomationProperties.GetName(button) == "Scratch group"
+        );
+        groupChoice.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.NotNull(VisibleButton("Expand Scratch group"));
+        groupChoice.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.NotNull(VisibleButton("Collapse Scratch group"));
+        await WaitUntilAsync(
+            () => window.GetVisualDescendants()
+                .OfType<Button>()
+                .Any(static button => Avalonia.Automation.AutomationProperties.GetName(button) == "Scratch script, Stopped"),
+            token
+        );
+        Click(window, "Scratch script, Stopped");
+        await WaitUntilAsync(() => window.GetVisualDescendants().OfType<RuntimeOutputPanel>().Any(), token);
+        var output = Assert.Single(window.GetVisualDescendants().OfType<RuntimeOutputPanel>());
+        await WaitUntilAsync(() => output.GetVisualDescendants().OfType<ComboBox>().Any(), token);
+        var sources = Assert.Single(output.GetVisualDescendants().OfType<ComboBox>());
+        Assert.Equal("Main run · Next launch", sources.SelectedItem?.ToString());
+        var start = session.Runtime.StartAsync(scratch.Id);
+        await WaitUntilAsync(() => sources.SelectedItem?.ToString() == "Prep 1 · Prepare", token);
+        sources.SelectedIndex = 2;
+        await WaitUntilAsync(
+            () => output.GetVisualDescendants().OfType<SelectableTextBlock>().Any(static text => text.Text == "No output."),
+            token
+        );
+        Assert.Equal("Main run · Next launch", sources.SelectedItem?.ToString());
+        await WaitUntilAsync(() => sources.SelectedItem?.ToString() == "Prep 2 · Silent failure", token);
+        Assert.False(start.IsCompleted);
+        Assert.False((await start.WaitAsync(token)).Succeeded);
+        using (var outputDeadline = CancellationTokenSource.CreateLinkedTokenSource(token))
+        {
+            outputDeadline.CancelAfter(TimeSpan.FromSeconds(4));
+            await WaitUntilAsync(
+                () => output.GetVisualDescendants()
+                    .OfType<SelectableTextBlock>()
+                    .Any(static text
+                        => text.Text?.Split(Environment.NewLine).Contains("[Stdout] scratch prepared") == true ||
+                           text.Inlines?.OfType<Avalonia.Controls.Documents.Run>()
+                               .Any(static line => line.Text == "[Stdout] scratch prepared") == true
+                    ),
+                outputDeadline.Token
+            );
+        }
+
+        Assert.Equal("Prep 1 · Prepare", sources.SelectedItem?.ToString());
+        sources.SelectedIndex = 2;
+        await WaitUntilAsync(
+            () => output.GetVisualDescendants().OfType<SelectableTextBlock>().Any(static text => text.Text == "No output."),
+            token
+        );
+        Assert.Equal("Main run · Next launch", sources.SelectedItem?.ToString());
+        await session.Catalog.CommitAsync(
+            catalog => CatalogEdits.SaveEntry(
+                CatalogEdits.SaveGroup(catalog, group with { Id = "renamed-group", Name = "Renamed group" }, group.Id),
+                scratch with { Id = "renamed-scratch", GroupBehavior = new("renamed-group") },
+                scratch.Id
+            ),
+            token
+        );
+        await WaitUntilAsync(() => VisibleButton("Collapse Renamed group") is not null && DetailActions() is not null, token);
+        var actions = DetailActions()!.ContextMenu!;
+        var delete = Assert.Single(actions.Items.OfType<MenuItem>(), item => Equals(item.Header, "Delete application"));
+        delete.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        var confirmation = Assert.Single(lifetime.Windows);
+        Assert.Same(window, confirmation);
+        await WaitUntilAsync(
+            () => confirmation.GetVisualDescendants()
+                      .OfType<SelectableTextBlock>()
+                      .Any(static text => text.Text == "Delete Scratch script? Links to this application will also be removed."
+                      ) &&
+                  confirmation.GetVisualDescendants().OfType<Button>().Any(static button => Equals(button.Content, "Delete")),
+            token
+        );
+        Click(confirmation, "Delete");
+        await WaitUntilAsync(
+            () => window.GetVisualDescendants().OfType<TextBlock>().Any(static text => text.Text == "All applications") &&
+                  !window.GetVisualDescendants().OfType<RuntimeOutputPanel>().Any(),
+            token
+        );
+        Assert.Equal("fixture", Assert.Single(session.Catalog.Current.Applications).Id);
+        Assert.Contains(
+            window.GetVisualDescendants().OfType<Button>(),
+            static button => Avalonia.Automation.AutomationProperties.GetName(button) == "Desktop fixture, Running"
+        );
+
+        Button? VisibleButton(string name) => window.GetVisualDescendants()
+            .OfType<Button>()
+            .SingleOrDefault(button
+                => button.IsEffectivelyVisible && Avalonia.Automation.AutomationProperties.GetName(button) == name
+            );
+
+        Button? DetailActions() => window.GetVisualDescendants()
+            .OfType<Button>()
+            .SingleOrDefault(static button => button.IsEffectivelyVisible && !button.Classes.Contains("tree-action") &&
+                                              Avalonia.Automation.AutomationProperties.GetName(button) ==
+                                              "More actions for Scratch script"
+            );
+    }
+
+    private static async Task VerifyManagerSettingsAsync(
+        Window window,
+        ManagerSettings initial,
+        string settingsPath,
+        CancellationToken token)
+    {
+        var original = await File.ReadAllBytesAsync(settingsPath, token);
+        var shell = Assert.IsType<DesktopShell>(window.Content);
+        var dashboard = shell.Page;
+        Click(window, "Settings");
+        await WaitUntilAsync(
+            () => window.GetVisualDescendants()
+                .OfType<ComboBox>()
+                .Any(field => Avalonia.Automation.AutomationProperties.GetName(field) == "Theme"),
+            token
+        );
+        var theme = Assert.Single(
+            window.GetVisualDescendants().OfType<ComboBox>(),
+            field => Avalonia.Automation.AutomationProperties.GetName(field) == "Theme"
+        );
+        theme.SelectedItem = "Warm Light";
+        Assert.Equal(DesktopApp.WarmLight, Application.Current!.RequestedThemeVariant);
+        theme.SelectedItem = "System";
+        Click(window, "Apps");
+        Assert.Same(dashboard, shell.Page);
+
+        var defaultCatalogPath = ManagerSession.DefaultCatalogPath(Path.GetDirectoryName(settingsPath)!);
+        var settings = new SettingsPage(
+            new StackPanel(),
+            initial,
+            null,
+            defaultCatalogPath,
+            async updated =>
+            {
+                await ManagerSettingsStore.SaveAsync(settingsPath, updated);
+                return null;
+            }
+        );
+        shell.Page = settings;
+        await WaitUntilAsync(() => settings.GetVisualDescendants().OfType<TextBox>().Any(), token);
+        Assert.DoesNotContain(
+            settings.GetVisualDescendants().OfType<Button>(),
+            button => Avalonia.Automation.AutomationProperties.GetName(button) is "Back" or "Cancel"
+        );
+        Assert.IsType<DockPanel>(FindButton(settings, "Save").Content);
+        Assert.Equal(defaultCatalogPath, Field("Catalog file").Text);
+        var bearer = Field("Bearer token");
+        Assert.Equal('*', bearer.PasswordChar);
+        Assert.False(bearer.RevealPassword);
+        var reveal = Assert.Single(
+            settings.GetVisualDescendants().OfType<CheckBox>(),
+            static choice => Equals(choice.Content, "Reveal bearer token")
+        );
+        reveal.IsChecked = true;
+        Assert.True(bearer.RevealPassword);
+
+        var binding = Field("Automation binding");
+        binding.Text = "http://0.0.0.0:5189";
+        Click(settings, "Save");
+        await WaitUntilAsync(() => HasStatus("Enter an HTTP binding on a numeric loopback address, including its port."), token);
+        Assert.Equal(original, await File.ReadAllBytesAsync(settingsPath, token));
+
+        const string updatedBinding = "http://127.0.0.1:5190";
+        binding.Text = updatedBinding;
+        Click(settings, "Save");
+        await WaitUntilAsync(() => HasStatus("Settings saved. Restart ProcessYard to apply them."), token);
+        Assert.False(bearer.RevealPassword);
+        Assert.Equal(updatedBinding, (await ManagerSettingsStore.OpenAsync(settingsPath)).Binding);
+        Assert.Equal(ManagerSettings.DefaultBinding, initial.Binding);
+        shell.Page = dashboard;
+
+        TextBox Field(string name) => Assert.Single(
+            settings.GetVisualDescendants().OfType<TextBox>(),
+            field => Avalonia.Automation.AutomationProperties.GetName(field) == name
+        );
+
+        bool HasStatus(string message)
+            => settings.GetVisualDescendants().OfType<SelectableTextBlock>().Any(text => text.Text == message);
+    }
+
+    private static async Task VerifyCatalogEditingAsync(
+        Window window,
+        IClassicDesktopStyleApplicationLifetime lifetime,
+        ManagerSession session,
+        string dataDirectory,
+        CancellationToken token)
+    {
+        var catalogPath = Path.Combine(dataDirectory, "managed-apps.json");
+        var saved = await File.ReadAllBytesAsync(catalogPath, token);
+        var catalog = session.Catalog.Current;
+        Click(window, "Edit application");
+        var shell = Assert.IsType<DesktopShell>(window.Content);
+        var editor = Assert.IsType<ApplicationDefinitionPage>(shell.Page);
+        await WaitUntilAsync(() => editor.GetVisualDescendants().OfType<TextBox>().Any(), token);
+        var back = FindButton(editor, "Back");
+        Assert.Null(Assert.IsType<ContentControl>(back.Content).Content);
+        const string backHint = "Return to the previous page (Esc). You will be asked before discarding unsaved changes.";
+        Assert.Equal(backHint, ToolTip.GetTip(back));
+        Assert.Equal(backHint, Avalonia.Automation.AutomationProperties.GetHelpText(back));
+        var name = Assert.Single(
+            editor.GetVisualDescendants().OfType<TextBox>(),
+            static field => Avalonia.Automation.AutomationProperties.GetName(field) == "Name (required)"
+        );
+        name.Text = "";
+        Click(editor, "Save");
+        await WaitUntilAsync(
+            () => editor.GetVisualDescendants()
+                .OfType<SelectableTextBlock>()
+                .Any(static text => text.Text == "applications[fixture].name: Name is required."),
+            token
+        );
+        Assert.True(editor.IsAttachedToVisualTree());
+        Assert.Same(catalog, session.Catalog.Current);
+        Assert.Equal(saved, await File.ReadAllBytesAsync(catalogPath, token));
+        name.Text = "Unsaved replacement";
+        Click(editor, "Cancel");
+        await WaitUntilAsync(
+            () => window.GetVisualDescendants().OfType<TextBlock>().Any(static text => text.Text == "Discard changes") &&
+                  window.GetVisualDescendants().OfType<Button>().Any(static button => Equals(button.Content, "Discard")),
+            token
+        );
+        var discard = Assert.Single(lifetime.Windows);
+        Assert.Same(window, discard);
+        Click(discard, "Discard");
+        await WaitUntilAsync(() => !editor.IsAttachedToVisualTree(), token);
+        Assert.Same(catalog, session.Catalog.Current);
+        Assert.Equal(saved, await File.ReadAllBytesAsync(catalogPath, token));
+
+        Click(window, "Edit application");
+        editor = Assert.IsType<ApplicationDefinitionPage>(shell.Page);
+        await WaitUntilAsync(() => editor.GetVisualDescendants().OfType<TextBox>().Any(), token);
+        var description = Assert.Single(
+            editor.GetVisualDescendants().OfType<TextBox>(),
+            static field => Avalonia.Automation.AutomationProperties.GetName(field) == "Description"
+        );
+        const string newDescription = "Saved by the desktop editor";
+        description.Text = newDescription;
+        Click(editor, "Save");
+        await WaitUntilAsync(
+            () => !editor.IsAttachedToVisualTree() && window.GetVisualDescendants()
+                .OfType<SelectableTextBlock>()
+                .Any(static text => text.Text == newDescription),
+            token
+        );
+        Assert.Equal(newDescription, Assert.Single(session.Catalog.Current.Applications).Description);
+        var reloaded = await CatalogStore.OpenAsync(catalogPath, token);
+        Assert.Equal(newDescription, Assert.Single(reloaded.Current.Applications).Description);
+
+        var launch = Assert.Single(session.Catalog.Current.Applications).LaunchStep;
+        await SetLaunchEnabledAsync(false);
+        var script = Assert.Single(session.Catalog.Current.Applications);
+        Assert.False(script.RunApplication);
+        Assert.Equal(launch, script.LaunchStep);
+        Assert.True((await session.Runtime.StartAsync(script.Id).WaitAsync(token)).Succeeded);
+        Assert.Equal(ScriptRunResult.Succeeded, session.Runtime.Get(script.Id)?.ScriptResult);
+        var preparationOutput = session.Runtime.ReadOutput(script.Id, "prepare")!.Entries;
+        Assert.Equal(
+            "fixture prepared",
+            Assert.Single(preparationOutput, static line => line.Stream == OutputStream.Stdout).Text
+        );
+        Assert.Null(session.Runtime.Describe(script.Id)?.StartupTimeoutSeconds);
+        await SetLaunchEnabledAsync(true);
+        var restored = Assert.Single(session.Catalog.Current.Applications);
+        Assert.True(restored.RunApplication);
+        Assert.Equal(launch, restored.LaunchStep);
+
+        async Task SetLaunchEnabledAsync(bool enabled)
+        {
+            var previous = session.Catalog.Current;
+            Click(window, "Edit application");
+            var dialog = Assert.IsType<ApplicationDefinitionPage>(shell.Page);
+            await WaitUntilAsync(() => dialog.GetVisualDescendants().OfType<TabControl>().Any(), token);
+            Assert.Single(dialog.GetVisualDescendants().OfType<TabControl>()).SelectedIndex = 2;
+            await WaitUntilAsync(
+                () => dialog.GetVisualDescendants()
+                    .OfType<CheckBox>()
+                    .Any(static field => Equals(field.Content, "Run application")),
+                token
+            );
+            var run = Assert.Single(
+                dialog.GetVisualDescendants().OfType<CheckBox>(),
+                static field => Equals(field.Content, "Run application")
+            );
+            run.IsChecked = enabled;
+            Click(dialog, "Save");
+            await WaitUntilAsync(
+                () => !dialog.IsAttachedToVisualTree() && !ReferenceEquals(previous, session.Catalog.Current) && window
+                    .GetVisualDescendants()
+                    .OfType<Button>()
+                    .Any(button => Avalonia.Automation.AutomationProperties.GetName(button) == (enabled ? "Start" : "Run")),
+                token
+            );
+        }
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken cancellationToken)
+    {
+        while (!condition())
+        {
+            await Task.Delay(25, cancellationToken);
+        }
+    }
+
+    private static void Click(Control host, string label)
+    {
+        var button = FindButton(host, label);
+        Assert.True(button.IsEnabled);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
+    private static Button FindButton(Control host, string label)
+        => Assert.Single(
+            host.GetVisualDescendants().OfType<Button>(),
+            button => Equals(button.Content, label) || Avalonia.Automation.AutomationProperties.GetName(button) == label
+        );
+
+    private static IEnumerable<string?> TrayLabels(TrayIcon tray)
+        => tray.Menu!.Items.Select(static item
+            => item is NativeMenuItemSeparator ? "|" : Assert.IsType<NativeMenuItem>(item).Header);
+
+    private static void ClickTray(TrayIcon tray, string label, params string[] children)
+    {
+        var item = TrayItem(tray.Menu!, label, children);
+        Assert.True(item.IsEnabled);
+        ((INativeMenuItemExporterEventsImplBridge)item).RaiseClicked();
+    }
+
+    private static NativeMenuItem TrayItem(NativeMenu menu, string label, params string[] children)
+    {
+        var item = Assert.Single(menu.Items.OfType<NativeMenuItem>(), candidate => candidate.Header == label);
+        foreach (var child in children)
+        {
+            item = Assert.Single(Assert.IsType<NativeMenu>(item.Menu).Items.OfType<NativeMenuItem>(),
+                candidate => candidate.Header == child);
+        }
+
+        return item;
+    }
+}

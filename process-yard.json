@@ -1,0 +1,156 @@
+{
+  "groups": [
+    {
+      "id": "process-yard",
+      "name": "ProcessYard",
+      "groupBehavior": {
+        "groupId": null,
+        "includeInFolderActions": false,
+        "allowParallelStart": false,
+        "disregardGroupSteps": false
+      },
+      "preparationSteps": []
+    },
+    {
+      "id": "unit-tests",
+      "name": "Unit Tests",
+      "groupBehavior": {
+        "groupId": "process-yard",
+        "includeInFolderActions": false,
+        "allowParallelStart": false,
+        "disregardGroupSteps": false
+      },
+      "preparationSteps": []
+    },
+    {
+      "id": "integration-tests",
+      "name": "Integration Tests",
+      "groupBehavior": {
+        "groupId": "process-yard",
+        "includeInFolderActions": false,
+        "allowParallelStart": false,
+        "disregardGroupSteps": false
+      },
+      "preparationSteps": []
+    }
+  ],
+  "applications": [
+    {
+      "id": "rebuild-release",
+      "name": "Rebuild ProcessYard (Release)",
+      "targetId": null,
+      "groupBehavior": {
+        "groupId": "process-yard",
+        "includeInFolderActions": false,
+        "allowParallelStart": false,
+        "disregardGroupSteps": false
+      },
+      "preparationSteps": [
+        {
+          "id": "rebuild",
+          "name": "Shut down, publish Release, and relaunch ProcessYard",
+          "script": "$ErrorActionPreference = \u0027Stop\u0027\n$pipeProcessIdVariable = \u0027PROCESS_YARD_SHUTDOWN_PIPE_PID\u0027\n$pipeNamePrefix = \u0027ProcessYard.Shutdown.\u0027\n$shutdownRequest = 1\n$connectTimeoutMilliseconds = 5000\n$shutdownTimeoutMilliseconds = 60000\n$projectDirectory = (Get-Location).Path\n$logDirectory = Join-Path $projectDirectory \u0027.ai\u0027\n$logPath = Join-Path $logDirectory \u0027rebuild-release.log\u0027\n$buildScript = Join-Path $projectDirectory \u0027build-release.cmd\u0027\n$releaseExecutable = Join-Path $projectDirectory \u0027out\\Release\\process-yard.exe\u0027\n\nNew-Item -ItemType Directory -Path $logDirectory -Force | Out-Null\n\u0027Starting Release rebuild.\u0027 | Set-Content -LiteralPath $logPath -Encoding Unicode\n\ntry {\n    $managerId = 0\n    if (-not [int]::TryParse([Environment]::GetEnvironmentVariable($pipeProcessIdVariable), [ref]$managerId) -or\n        $managerId -le 0) {\n        throw \u0027The launching ProcessYard instance has no shutdown pipe available.\u0027\n    }\n    $manager = Get-Process -Id $managerId\n    try {\n        # Open the handle before requesting shutdown so the wait tracks this process.\n        $null = $manager.Handle\n        $pipe = [IO.Pipes.NamedPipeClientStream]::new(\n            \u0027.\u0027, \u0022$pipeNamePrefix$managerId\u0022, [IO.Pipes.PipeDirection]::InOut,\n            [IO.Pipes.PipeOptions]::None, [Security.Principal.TokenImpersonationLevel]::Identification\n        )\n        try {\n            $pipe.Connect($connectTimeoutMilliseconds)\n            $pipe.WriteByte($shutdownRequest)\n            $pipe.Flush()\n            if (-not $manager.WaitForExit($shutdownTimeoutMilliseconds)) {\n                throw \u0027ProcessYard did not exit before the shutdown timeout.\u0027\n            }\n        }\n        finally {\n            $pipe.Dispose()\n        }\n    }\n    finally {\n        $manager.Dispose()\n    }\n\n    \u0027ProcessYard exited. Publishing Release.\u0027 | Add-Content -LiteralPath $logPath\n    \u0026 {\n        $ErrorActionPreference = \u0027Continue\u0027\n        \u0026 $buildScript 2\u003E\u00261\n        $script:buildExitCode = $LASTEXITCODE\n        \u0022Release publish exit code $script:buildExitCode.\u0022\n    } | Out-File -LiteralPath $logPath -Append -Encoding Unicode\n    if ($script:buildExitCode -ne 0) {\n        exit $script:buildExitCode\n    }\n\n    $restarted = Start-Process -FilePath $releaseExecutable -WorkingDirectory (Split-Path -Parent $releaseExecutable) -WindowStyle Hidden -PassThru\n    try {\n        \u0022Started rebuilt ProcessYard (PID $($restarted.Id)).\u0022 | Add-Content -LiteralPath $logPath\n    }\n    finally {\n        $restarted.Dispose()\n    }\n    exit 0\n}\ncatch {\n    $_.Exception.Message | Add-Content -LiteralPath $logPath\n    exit 1\n}",
+          "enabled": true,
+          "workingDirectory": "%PROCESS_YARD_CONFIG_DIR%",
+          "environment": {},
+          "mode": "Detached",
+          "scriptType": "ps"
+        }
+      ],
+      "description": null,
+      "url": null,
+      "runApplication": false,
+      "launchStep": null,
+      "watchLog": false,
+      "logWatch": null
+    },
+    {
+      "id": "core-tests",
+      "name": "Run Core unit tests",
+      "targetId": null,
+      "groupBehavior": {
+        "groupId": "unit-tests",
+        "includeInFolderActions": true,
+        "allowParallelStart": false,
+        "disregardGroupSteps": false
+      },
+      "preparationSteps": [
+        {
+          "id": "test",
+          "name": "Run Core unit tests",
+          "script": "\u0026 dotnet test \u0027./tests/ProcessYard.Core.Tests/ProcessYard.Core.Tests.csproj\u0027\nexit $LASTEXITCODE",
+          "enabled": true,
+          "workingDirectory": "%PROCESS_YARD_CONFIG_DIR%",
+          "environment": {},
+          "mode": "Wait",
+          "scriptType": "ps"
+        }
+      ],
+      "description": null,
+      "url": null,
+      "runApplication": false,
+      "launchStep": null,
+      "watchLog": false,
+      "logWatch": null
+    },
+    {
+      "id": "automation-tests",
+      "name": "Run Automation unit tests",
+      "targetId": null,
+      "groupBehavior": {
+        "groupId": "unit-tests",
+        "includeInFolderActions": true,
+        "allowParallelStart": false,
+        "disregardGroupSteps": false
+      },
+      "preparationSteps": [
+        {
+          "id": "test",
+          "name": "Run Automation unit tests",
+          "script": "\u0026 dotnet test \u0027./tests/ProcessYard.Automation.Tests/ProcessYard.Automation.Tests.csproj\u0027\nexit $LASTEXITCODE",
+          "enabled": true,
+          "workingDirectory": "%PROCESS_YARD_CONFIG_DIR%",
+          "environment": {},
+          "mode": "Wait",
+          "scriptType": "ps"
+        }
+      ],
+      "description": null,
+      "url": null,
+      "runApplication": false,
+      "launchStep": null,
+      "watchLog": false,
+      "logWatch": null
+    },
+    {
+      "id": "windows-integration-tests",
+      "name": "Run Windows integration tests",
+      "targetId": null,
+      "groupBehavior": {
+        "groupId": "integration-tests",
+        "includeInFolderActions": true,
+        "allowParallelStart": false,
+        "disregardGroupSteps": false
+      },
+      "preparationSteps": [
+        {
+          "id": "test",
+          "name": "Run Windows integration tests",
+          "script": "\u0026 dotnet test \u0027./tests/ProcessYard.Windows.IntegrationTests/ProcessYard.Windows.IntegrationTests.csproj\u0027\nexit $LASTEXITCODE",
+          "enabled": true,
+          "workingDirectory": "%PROCESS_YARD_CONFIG_DIR%",
+          "environment": {},
+          "mode": "Wait",
+          "scriptType": "ps"
+        }
+      ],
+      "description": null,
+      "url": null,
+      "runApplication": false,
+      "launchStep": null,
+      "watchLog": false,
+      "logWatch": null
+    }
+  ],
+  "namespace": "py"
+}

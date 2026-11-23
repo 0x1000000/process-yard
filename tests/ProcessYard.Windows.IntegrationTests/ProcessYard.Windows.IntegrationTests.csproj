@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <IsAotCompatible>false</IsAotCompatible>
+        <IsPackable>false</IsPackable>
+        <IsTestProject>true</IsTestProject>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../../ProcessYard.App/ProcessYard.App.csproj"/>
+        <ProjectReference Include="../../ProcessYard.Windows/ProcessYard.Windows.csproj"/>
+        <ProjectReference Include="../../ProcessYard.Automation/ProcessYard.Automation.csproj"/>
+        <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1"/>
+        <PackageReference Include="xunit" Version="2.9.3"/>
+        <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" PrivateAssets="all"/>
+        <ProjectReference Include="../Fixtures/ProcessYard.TestConsole/ProcessYard.TestConsole.csproj" ReferenceOutputAssembly="false"/>
+        <ProjectReference Include="../Fixtures/ProcessYard.TestWindow/ProcessYard.TestWindow.csproj" ReferenceOutputAssembly="false"/>
+    </ItemGroup>
+    <Target Name="CopyFixtures" AfterTargets="Build">
+        <ItemGroup>
+            <ConsoleFiles Include="../Fixtures/ProcessYard.TestConsole/bin/$(Configuration)/$(TargetFramework)/*"/>
+            <WindowFiles Include="../Fixtures/ProcessYard.TestWindow/bin/$(Configuration)/$(TargetFramework)/*"/>
+        </ItemGroup>
+        <Copy SourceFiles="@(ConsoleFiles)" DestinationFolder="$(OutDir)Fixtures/Console" SkipUnchangedFiles="true"/>
+        <Copy SourceFiles="@(WindowFiles)" DestinationFolder="$(OutDir)Fixtures/Window" SkipUnchangedFiles="true"/>
+    </Target>
+</Project>

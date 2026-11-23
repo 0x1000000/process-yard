@@ -1,0 +1,314 @@
+using System.Collections.Immutable;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using ProcessYard.App.Workspace;
+using ProcessYard.Core;
+
+namespace ProcessYard.App.Editors;
+
+internal sealed class PreparationFields : StackPanel
+{
+    private readonly StackPanel _steps = new() { Spacing = 8 };
+    private readonly TextBlock _stepCount = new();
+    private readonly List<StepFields> _items = [];
+    private readonly string? _defaultDirectory;
+
+    internal PreparationFields(ImmutableArray<Preparation> initial, string? defaultDirectory = null)
+    {
+        this._defaultDirectory = defaultDirectory;
+        this.Spacing = 8;
+        this.Children.Add(this._stepCount);
+        this.Children.Add(this._steps);
+
+        if (!initial.IsDefault)
+        {
+            this._items.AddRange(initial.Select(static step => new StepFields(step)));
+        }
+
+        this.Rebuild();
+    }
+
+    internal event Action? Changed;
+
+    internal int StepCount => this._items.Count;
+
+    internal bool HasVisitedErrors => this._items.Any(static item => item.HasVisitedErrors);
+
+    internal ImmutableArray<Preparation> Read() => this._items.Select(static fields => fields.Read()).ToImmutableArray();
+
+    private void Add(int index)
+    {
+        var item = new StepFields(new(Guid.NewGuid().ToString("N"), "", "",
+            WorkingDirectory: this._defaultDirectory));
+        this._items.Insert(index, item);
+        this.Rebuild();
+        item.FocusName();
+    }
+
+    private void Rebuild()
+    {
+        this._stepCount.Text = this._items.Count == 1 ? "1 preparation step" : $"{this._items.Count} preparation steps";
+        this._steps.Children.Clear();
+        for (var index = 0; index < this._items.Count; index++)
+        {
+            var position = index;
+            var item = this._items[position];
+            this._steps.Children.Add(this.CreateAddButton(position));
+            var step = $"preparation step {position + 1}";
+            var up = CreateCommand("ChevronDown", $"Move {step} up",
+                position > 0 ? $"Move {step} earlier." : "This is already the first step.",
+                rotation: new RotateTransform(180));
+            up.IsEnabled = position > 0;
+            var down = CreateCommand("ChevronDown", $"Move {step} down",
+                position + 1 < this._items.Count ? $"Move {step} later." : "This is already the last step.");
+            down.IsEnabled = position + 1 < this._items.Count;
+            var duplicate = CreateCommand("Copy", $"Duplicate {step}", $"Insert a copy after {step}.");
+            var remove = CreateCommand("Trash", $"Remove {step}", $"Remove {step} from this definition when you save.");
+            up.Click += (_, _) => this.Move(position, position - 1);
+            down.Click += (_, _) => this.Move(position, position + 1);
+            duplicate.Click += (_, _) =>
+            {
+                this._items.Insert(position + 1, item.Duplicate(this._defaultDirectory));
+                this.Rebuild();
+            };
+            remove.Click += (_, _) =>
+            {
+                this._items.RemoveAt(position);
+                this.Rebuild();
+            };
+            item.Commands.Children.Clear();
+            item.Commands.Children.Add(up);
+            item.Commands.Children.Add(down);
+            item.Commands.Children.Add(duplicate);
+            item.Commands.Children.Add(remove);
+            item.SetPosition(position + 1);
+            item.Changed = () => this.Changed?.Invoke();
+            this._steps.Children.Add(item);
+        }
+
+        this._steps.Children.Add(this.CreateAddButton(this._items.Count));
+        this.Changed?.Invoke();
+    }
+
+    private Button CreateAddButton(int index)
+    {
+        var button = new Button { Classes = { "command" }, HorizontalAlignment = HorizontalAlignment.Left };
+        InterfaceIcon.SetButtonLabel(button, "Add", "Add");
+        var label = this._items.Count == 0
+            ? "Add preparation step"
+            : index == this._items.Count
+                ? "Add preparation step at the end"
+                : $"Add before preparation step {index + 1}";
+        AutomationProperties.SetName(button, label);
+        DesktopApp.SetCommandHint(button, label + ".");
+        button.Click += (_, _) => this.Add(index);
+        return button;
+    }
+
+    private void Move(int from, int to)
+    {
+        (this._items[from], this._items[to]) = (this._items[to], this._items[from]);
+        this.Rebuild();
+    }
+
+    private static Button CreateCommand(string icon, string label, string hint, RotateTransform? rotation = null)
+    {
+        var glyph = InterfaceIcon.Create(icon);
+        glyph.RenderTransform = rotation;
+        glyph.RenderTransformOrigin = RelativePoint.Center;
+        var button = new Button { Classes = { "command" }, Content = glyph };
+        AutomationProperties.SetName(button, label);
+        DesktopApp.SetCommandHint(button, hint);
+        return button;
+    }
+
+    private sealed class StepFields : StackPanel
+    {
+        private const double StepIdWidth = 280;
+        private const double MultilineFieldMinHeight = 72;
+
+        private static readonly FontFamily ScriptFont = new("Consolas, Courier New, monospace");
+
+        private readonly Preparation _original;
+        private readonly StackPanel _body = new() { Spacing = 4 };
+        private readonly TextBlock _header = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+        private readonly Expander _expander;
+        private readonly TextBox _name;
+        private readonly TextBox _id;
+        private readonly TextBox _script;
+        private readonly TextBox _directory;
+        private readonly TextBox _environment;
+        private readonly CheckBox _enabled;
+        private readonly ComboBox _mode;
+        private readonly FieldFeedback _nameFeedback;
+        private readonly FieldFeedback _scriptFeedback;
+        private readonly FieldFeedback _environmentFeedback;
+        private int _position;
+
+        internal StepFields(Preparation step)
+        {
+            this._original = step;
+            this.Spacing = 4;
+            this._name = this.Field("Step name", step.Name, "The name shown for this preparation step.", required: true);
+            this._id = new TextBox { Text = step.Id, Width = StepIdWidth };
+            this._body.Children.Add(new WrapPanel
+            {
+                Children =
+                {
+                    new FieldLabel(this._id, "Step ID", "An ID unique among the steps in this definition.", required: true)
+                    {
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, 0, 8, 0)
+                    },
+                    this._id
+                }
+            });
+            this._id.TextChanged += (_, _) => this.Changed?.Invoke();
+            this._enabled = new() { Content = "Enabled", IsChecked = step.Enabled, VerticalAlignment = VerticalAlignment.Center };
+            this._mode = new() { ItemsSource = Enum.GetValues<PreparationMode>(), SelectedItem = step.Mode };
+            this._mode.AddHandler(RequestBringIntoViewEvent, (_, args) =>
+            {
+                // The popup can bring its own items into view without scrolling the editor.
+                if (this._mode.IsDropDownOpen)
+                {
+                    args.Handled = true;
+                }
+            });
+            this._body.Children.Add(new WrapPanel
+            {
+                Children =
+                {
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 8,
+                        Margin = new Thickness(0, 0, 8, 0),
+                        Children =
+                        {
+                            new FieldLabel(this._mode, "Execution mode", "Controls when the PowerShell script runs."),
+                            this._mode
+                        }
+                    },
+                    FieldLabel.WithHelp(this._enabled, "Include this step when preparation runs.")
+                }
+            });
+            this._script = this.Field("PowerShell script", step.Script, "The PowerShell commands to run for this step.",
+                required: true, multiline: true);
+            this._script.FontFamily = ScriptFont;
+            this._directory = this.Field("Working directory", step.WorkingDirectory, "The directory the script starts in.",
+                required: false);
+            this._body.Children.Add(PathPicker.Browse(this._directory, "Browse for working directory", folder: true));
+            this._environment = this.Field(
+                "Environment overrides",
+                EnvironmentFields.Format(step.Environment),
+                "Set variables for the script with one NAME=value entry per line.",
+                required: false,
+                multiline: true
+            );
+            this._nameFeedback = new(
+                this._body,
+                this._name,
+                () => string.IsNullOrWhiteSpace(this._name.Text) ? "Enter a step name." : null,
+                this.OnFieldChanged
+            );
+            this._scriptFeedback = new(
+                this._body,
+                this._script,
+                () => string.IsNullOrWhiteSpace(this._script.Text) ? "Enter a PowerShell script." : null,
+                this.OnFieldChanged
+            );
+            this._directory.TextChanged += (_, _) => this.Changed?.Invoke();
+            this._environmentFeedback = new(
+                this._body,
+                this._environment,
+                () => EnvironmentFields.TryRead(this._environment.Text, this._original.Environment, out _)
+                    ? null
+                    : EnvironmentFields.InvalidOverride,
+                this.OnFieldChanged
+            );
+            this._enabled.IsCheckedChanged += (_, _) => this.Changed?.Invoke();
+            this._mode.SelectionChanged += (_, _) => this.Changed?.Invoke();
+            this._expander = new Expander
+            {
+                Header = this._header,
+                Content = this._body,
+                IsExpanded = true,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch
+            };
+            this.Children.Add(this._expander);
+            this.Children.Add(this.Commands);
+        }
+
+        internal Action? Changed { get; set; }
+
+        internal bool HasVisitedErrors
+            => this._nameFeedback.HasError || this._scriptFeedback.HasError || this._environmentFeedback.HasError;
+
+        internal ActionStrip Commands { get; } = new();
+
+        internal void FocusName() => this._name.Focus();
+
+        internal void SetPosition(int position)
+        {
+            this._position = position;
+            this.RefreshHeader();
+        }
+
+        internal StepFields Duplicate(string? defaultDirectory)
+        {
+            var result = new StepFields(this._original with { Id = Guid.NewGuid().ToString("N") });
+            result._name.Text = this._name.Text;
+            result._script.Text = this._script.Text;
+            result._directory.Text = string.IsNullOrWhiteSpace(this._directory.Text) ? defaultDirectory : this._directory.Text;
+            result._environment.Text = this._environment.Text;
+            result._enabled.IsChecked = this._enabled.IsChecked;
+            result._mode.SelectedItem = this._mode.SelectedItem;
+            return result;
+        }
+
+        internal Preparation Read()
+        {
+            if (!EnvironmentFields.TryRead(this._environment.Text, this._original.Environment, out var environment))
+            {
+                throw new ArgumentException(EnvironmentFields.InvalidOverride);
+            }
+
+            return this._original with
+            {
+                Id = this._id.Text?.Trim() ?? "",
+                Name = this._name.Text?.Trim() ?? "",
+                Script = this._script.Text ?? "",
+                Enabled = this._enabled.IsChecked == true,
+                WorkingDirectory = string.IsNullOrWhiteSpace(this._directory.Text) ? null : this._directory.Text.Trim(),
+                Environment = environment,
+                Mode = this._mode.SelectedItem is PreparationMode mode ? mode : PreparationMode.Wait
+            };
+        }
+
+        private void OnFieldChanged()
+        {
+            this.RefreshHeader();
+            this.Changed?.Invoke();
+        }
+
+        private void RefreshHeader()
+        {
+            var name = string.IsNullOrWhiteSpace(this._name.Text) ? "Unnamed step" : this._name.Text.Trim();
+            var error = this.HasVisitedErrors ? " (has errors)" : "";
+            this._header.Text = $"{this._position}. {name}{error}";
+            AutomationProperties.SetName(this._expander, this._header.Text);
+        }
+
+        private TextBox Field(string label, string? value, string hint, bool required, bool multiline = false)
+        {
+            var field = new TextBox { Text = value, AcceptsReturn = multiline, MinHeight = multiline ? MultilineFieldMinHeight : 0 };
+            this._body.Children.Add(new FieldLabel(field, label, hint, required));
+            this._body.Children.Add(field);
+            return field;
+        }
+    }
+}

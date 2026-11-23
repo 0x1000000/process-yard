@@ -1,0 +1,276 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:ProcessYard.App"
+             xmlns:workspace="clr-namespace:ProcessYard.App.Workspace"
+             x:Class="ProcessYard.App.Workspace.DesktopApp">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <MergeResourceInclude Source="/Assets/InterfaceIcons.axaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="YardCanvas">#F3F6FB</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardSurface">#FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardRail">#E9EFF8</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardStroke">#D6DFEB</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardInk">#192538</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardMuted">#506078</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardAccent">#4656A6</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardOnAccent">#FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardSelected">#E8EBF8</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardHover">#F1F3FC</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardDanger">#9F2944</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardPositive">#146446</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardWaiting">#684396</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardTransition">#805000</SolidColorBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static workspace:DesktopApp.WarmLight}">
+                    <SolidColorBrush x:Key="YardCanvas">#F6F3EB</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardSurface">#FFFDF7</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardRail">#EEE9DD</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardStroke">#DCD5C5</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardInk">#29291F</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardMuted">#5D5B4D</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardAccent">#12665F</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardOnAccent">#FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardSelected">#D6EEE5</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardHover">#ECEDE1</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardDanger">#9D2E42</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardPositive">#17634D</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardWaiting">#684396</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardTransition">#805000</SolidColorBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="YardCanvas">#161C25</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardSurface">#202936</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardRail">#1A222E</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardStroke">#3B485B</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardInk">#E7EEF9</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardMuted">#ACBBCE</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardAccent">#A4C9FF</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardOnAccent">#142338</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardSelected">#283F5F</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardHover">#2B3748</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardDanger">#FF9BAA</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardPositive">#87DEC1</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardWaiting">#D3B4FA</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardTransition">#FFD087</SolidColorBrush>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+    <Application.Styles>
+        <FluentTheme>
+            <FluentTheme.Palettes>
+                <ColorPaletteResources x:Key="Light" Accent="#4656A6" />
+                <ColorPaletteResources x:Key="Dark" Accent="#A4C9FF" />
+            </FluentTheme.Palettes>
+        </FluentTheme>
+        <Style Selector=":is(Control)">
+            <Setter Property="ToolTip.ServiceEnabled" Value="False" />
+        </Style>
+        <Style Selector="Window">
+            <Setter Property="FontFamily" Value="Segoe UI" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Background" Value="{DynamicResource YardCanvas}" />
+            <Setter Property="Foreground" Value="{DynamicResource YardInk}" />
+        </Style>
+        <Style Selector="Border.rail">
+            <Setter Property="Background" Value="{DynamicResource YardRail}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource YardStroke}" />
+            <Setter Property="BorderThickness" Value="0,0,1,0" />
+        </Style>
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="{DynamicResource YardSurface}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource YardStroke}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="16" />
+        </Style>
+        <Style Selector="Border.overview-tile:pointerover">
+            <Setter Property="Background" Value="{DynamicResource YardHover}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource YardAccent}" />
+        </Style>
+        <Style Selector="Button.overview-tile-body">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Top" />
+        </Style>
+        <Style
+            Selector="Button.overview-tile-body /template/ ContentPresenter, Button.overview-tile-body:pointerover /template/ ContentPresenter, Button.overview-tile-body:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="Button.overview-tile-body:focus-visible /template/ ContentPresenter">
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource YardAccent}" />
+        </Style>
+        <Style Selector="Border.catalog">
+            <Setter Property="Background" Value="{DynamicResource YardSurface}" />
+        </Style>
+        <Style Selector="GridSplitter.catalog-divider">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="TextBlock.page-title">
+            <Setter Property="FontSize" Value="26" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="TextBlock.section-title">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="TextBlock.secondary">
+            <Setter Property="Foreground" Value="{DynamicResource YardMuted}" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="Border.page-header">
+            <Setter Property="Background" Value="{DynamicResource YardRail}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource YardStroke}" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="Padding" Value="24,12" />
+        </Style>
+        <Style Selector="Button.page-back">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="Button.page-back:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource YardSelected}" />
+        </Style>
+        <Style Selector="Button.page-back:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource YardHover}" />
+        </Style>
+        <Style Selector="Button.field-help /template/ ContentPresenter, Button.field-help:pointerover /template/ ContentPresenter, Button.field-help:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="Button.nav, Button.catalog-choice">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="Button.nav">
+            <Setter Property="Padding" Value="5,10" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.catalog-choice">
+            <Setter Property="Padding" Value="8,5" />
+            <Setter Property="MinHeight" Value="39" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.drag-handle">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="3,5" />
+        </Style>
+        <Style Selector="Button.command /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource YardSurface}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource YardStroke}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Button.command:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource YardHover}" />
+        </Style>
+        <Style Selector="Button.command:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource YardSelected}" />
+        </Style>
+        <Style
+            Selector="Button.nav:pointerover /template/ ContentPresenter, Button.catalog-choice:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource YardHover}" />
+        </Style>
+        <Style
+            Selector="Button.nav.selected /template/ ContentPresenter, Button.catalog-choice.selected /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource YardSelected}" />
+            <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        </Style>
+        <Style Selector="Border.tree-row">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Border.tree-row:pointerover, Border.tree-row.menu-open">
+            <Setter Property="Background" Value="{DynamicResource YardHover}" />
+        </Style>
+        <Style Selector="Border.tree-row.selected">
+            <Setter Property="Background" Value="{DynamicResource YardSelected}" />
+        </Style>
+        <Style
+            Selector="Button.tree-choice /template/ ContentPresenter, Button.tree-choice:pointerover /template/ ContentPresenter, Button.tree-choice:pressed /template/ ContentPresenter, Button.tree-action /template/ ContentPresenter, Button.drag-handle /template/ ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="Button.tree-action">
+            <Setter Property="Padding" Value="4" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style
+            Selector="Button.tree-choice:focus-visible /template/ ContentPresenter, Button.tree-action:focus-visible /template/ ContentPresenter">
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource YardAccent}" />
+        </Style>
+        <Style Selector="ContentControl.tree-status-icon">
+            <Setter Property="Foreground" Value="{DynamicResource YardMuted}" />
+            <Setter Property="Margin" Value="0,0,4,0" />
+        </Style>
+        <Style Selector="ContentControl.tree-status-icon.running">
+            <Setter Property="Foreground" Value="{DynamicResource YardPositive}" />
+        </Style>
+        <Style Selector="ContentControl.tree-status-icon.failed">
+            <Setter Property="Foreground" Value="{DynamicResource YardDanger}" />
+        </Style>
+        <Style Selector="TextBlock.waiting">
+            <Setter Property="Foreground" Value="{DynamicResource YardWaiting}" />
+        </Style>
+        <Style Selector="TextBlock.transition">
+            <Setter Property="Foreground" Value="{DynamicResource YardTransition}" />
+        </Style>
+        <Style Selector="ContentControl.tree-status-icon.waiting">
+            <Setter Property="Foreground" Value="{DynamicResource YardWaiting}" />
+        </Style>
+        <Style Selector="ContentControl.tree-status-icon.transition">
+            <Setter Property="Foreground" Value="{DynamicResource YardTransition}" />
+        </Style>
+        <Style Selector="Button.accent">
+            <Setter Property="Foreground" Value="{DynamicResource YardOnAccent}" />
+        </Style>
+        <Style Selector="Button.accent /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource YardAccent}" />
+            <Setter Property="Foreground" Value="{DynamicResource YardOnAccent}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource YardAccent}" />
+        </Style>
+        <Style Selector="Button.accent:pointerover /template/ ContentPresenter">
+            <Setter Property="Opacity" Value="0.88" />
+        </Style>
+        <Style Selector="Button.accent:pressed /template/ ContentPresenter">
+            <Setter Property="Opacity" Value="0.76" />
+        </Style>
+        <Style Selector="Button.accent:disabled /template/ ContentPresenter">
+            <Setter Property="Opacity" Value="0.45" />
+        </Style>
+        <Style Selector="Button.danger, MenuItem.danger">
+            <Setter Property="Foreground" Value="{DynamicResource YardDanger}" />
+        </Style>
+        <Style Selector="Border.status">
+            <Setter Property="Background" Value="{DynamicResource YardRail}" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="8,4" />
+        </Style>
+        <Style Selector="TextBlock.running">
+            <Setter Property="Foreground" Value="{DynamicResource YardPositive}" />
+        </Style>
+        <Style Selector="TextBlock.failed, SelectableTextBlock.failed">
+            <Setter Property="Foreground" Value="{DynamicResource YardDanger}" />
+        </Style>
+        <Style Selector="TextBox.invalid">
+            <Setter Property="BorderBrush" Value="{DynamicResource YardDanger}" />
+        </Style>
+        <Style Selector="TabItem">
+            <Setter Property="FontSize" Value="15" />
+        </Style>
+    </Application.Styles>
+</Application>
