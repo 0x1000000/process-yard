@@ -488,11 +488,12 @@ internal sealed class RuntimeOutputPanel : UserControl
         this._processIdText = snapshot?.ProcessId?.ToString(CultureInfo.InvariantCulture);
         this._processIdLabel.Text = this._processIdText is { } pid ? $"PID: {pid}" : null;
         this._processIdentity.IsVisible = this._processIdText is not null;
-        this._status.Text = view.Error ?? (snapshot is null ? "Application unavailable" :
-            snapshot.Failure is { } failure ? $"{snapshot.State} · {failure}" : snapshot.Activity ?? snapshot.State.ToString());
+        var stateLabel = snapshot is null ? "Application unavailable" : RuntimeStatusLabels.GetLabel(snapshot.State);
+        this._status.Text = view.Error ??
+                            (snapshot?.Failure is { } failure ? $"{stateLabel} · {failure}" : snapshot?.Activity ?? stateLabel);
         if (!this._target.RunApplication && snapshot is { ScriptResult: not ScriptRunResult.NotRun })
         {
-            this._status.Text += $" · Last script run: {snapshot.ScriptResult}";
+            this._status.Text += $" · Last script run: {RuntimeStatusLabels.GetLabel(snapshot.ScriptResult)}";
         }
 
         DesktopApp.SetCommandHint(this.StatusBadge, $"Current runtime status. {snapshot?.StatusHint ?? this._status.Text}");
@@ -519,15 +520,18 @@ internal sealed class RuntimeOutputPanel : UserControl
             this._metadata.Text = page is { Truncated: true } ? "Earlier output was evicted." : "";
             lines = page is null
                 ? []
-                : page.Entries.Where(line => line.Stream switch
+#pragma warning disable CS8524 // Unnamed output streams are filtered out before matching.
+                : page.Entries.Where(static line => Enum.IsDefined(line.Stream))
+                    .Select(line => (line, display: line.Stream switch
                         {
-                            OutputStream.Stdout => this._stdout.IsChecked == true,
-                            OutputStream.Stderr => this._stderr.IsChecked == true,
-                            OutputStream.Manager => this._manager.IsChecked == true,
-                            _ => false
-                        }
+                            OutputStream.Stdout => (Visible: this._stdout.IsChecked == true, Prefix: StdoutLabel),
+                            OutputStream.Stderr => (Visible: this._stderr.IsChecked == true, Prefix: ErrorLabel),
+                            OutputStream.Manager => (Visible: this._manager.IsChecked == true, Prefix: ManagerLabel)
+                        })
                     )
-                    .Select(static line => new OutputAnchorLine($"[{line.Stream}] {line.Text}", line.Sequence))
+#pragma warning restore CS8524
+                    .Where(static entry => entry.display.Visible)
+                    .Select(static entry => new OutputAnchorLine(entry.display.Prefix + entry.line.Text, entry.line.Sequence))
                     .ToArray();
         }
         else if (source.IsRuntime)

@@ -125,7 +125,10 @@ internal sealed partial class DesktopApp
         dragDrop?.Target(rootRow, null, group: true);
         navigation.Children.Add(rootRow);
         if (startupError is { } error)
+        {
             details.Children.Add(DesktopApp.Text(error));
+        }
+
         if (logging?.Failure is { } loggingError)
         {
             details.Children.Add(DesktopApp.Text(loggingError));
@@ -295,7 +298,7 @@ internal sealed partial class DesktopApp
                     snapshot =>
                     {
                         updateGlyph(ShowStatus(status, snapshot, target.RunApplication));
-                        var state = snapshot?.State.ToString() ?? "Stopped";
+                        var state = RuntimeStatusLabels.GetLabel(snapshot?.State ?? ProcessState.Stopped);
                         var description = target.RunApplication && state != status.Text
                             ? $"{name}, {state}, {status.Text}"
                             : $"{name}, {status.Text}";
@@ -1172,34 +1175,32 @@ internal sealed partial class DesktopApp
             }
 
             var id = Guid.NewGuid().ToString("N");
-            switch (kind)
+#pragma warning disable CS8524 // The dashboard passes only defined creation kinds.
+            await (kind switch
             {
-                case CreationKind.Group:
-                    await EditGroupAsync(new(id, "", new(groupId), []), null);
-                    break;
-                case CreationKind.Link when FindLinkTarget(groupId) is { } target:
-                    await EditLinkAsync(new(id, null, target.Id, new(groupId), []), null);
-                    break;
-                case CreationKind.Application:
-                    await EditApplicationAsync(
-                        new(
-                            id,
-                            "",
+                CreationKind.Group => EditGroupAsync(new(id, "", new(groupId), []), null),
+                CreationKind.Link => FindLinkTarget(groupId) is { } target
+                    ? EditLinkAsync(new(id, null, target.Id, new(groupId), []), null)
+                    : Task.CompletedTask,
+                CreationKind.Application => EditApplicationAsync(
+                    new(
+                        id,
+                        "",
+                        null,
+                        new(groupId),
+                        [],
+                        LaunchStep: new(
+                            "launch",
+                            "Launch",
                             null,
-                            new(groupId),
                             [],
-                            LaunchStep: new(
-                                "launch",
-                                "Launch",
-                                null,
-                                [],
-                                store.GetGroupFile(groupId) is null ? null : CatalogStore.ConfigDirectoryToken
-                            )
-                        ),
-                        null
-                    );
-                    break;
-            }
+                            store.GetGroupFile(groupId) is null ? null : CatalogStore.ConfigDirectoryToken
+                        )
+                    ),
+                    null
+                )
+            });
+#pragma warning restore CS8524
         }
 
         async Task ChangeCatalogAsync(Func<Task> change)
@@ -1613,9 +1614,10 @@ internal sealed partial class DesktopApp
 
     private static string ShowStatus(TextBlock label, RunSnapshot? snapshot, bool runApplication)
     {
-        label.Text = snapshot?.Activity ?? snapshot?.State.ToString() ?? "Stopped";
+        var state = snapshot?.State ?? ProcessState.Stopped;
+        label.Text = snapshot?.Activity ?? RuntimeStatusLabels.GetLabel(state);
 #pragma warning disable CS8524 // Runtime snapshots contain only defined process states.
-        var (style, glyph) = (snapshot?.State ?? ProcessState.Stopped) switch
+        var (style, glyph) = state switch
         {
             ProcessState.Stopped => ("stopped", "Stop"),
             ProcessState.Running => ("running", "Play"),
@@ -1627,14 +1629,15 @@ internal sealed partial class DesktopApp
         };
         if (!runApplication && RunSnapshot.GetScriptStatus(snapshot) is { } scriptStatus)
         {
-            var (text, scriptStyle, scriptGlyph) = scriptStatus switch
+            var (scriptStyle, scriptGlyph) = scriptStatus switch
             {
-                ScriptRunResult.NotRun => ("Not run yet", "secondary", "NotRun"),
-                ScriptRunResult.Succeeded => ("Succeeded", "running", "Check"),
-                ScriptRunResult.Failed => (snapshot?.Activity ?? "Failed", "failed", "Failure"),
-                ScriptRunResult.Cancelled => ("Cancelled", "secondary", "Cancel")
+                ScriptRunResult.NotRun => ("secondary", "NotRun"),
+                ScriptRunResult.Succeeded => ("running", "Check"),
+                ScriptRunResult.Failed => ("failed", "Failure"),
+                ScriptRunResult.Cancelled => ("secondary", "Cancel")
             };
-            label.Text = text;
+            label.Text = (scriptStatus == ScriptRunResult.Failed ? snapshot?.Activity : null) ??
+                         RuntimeStatusLabels.GetLabel(scriptStatus);
             (style, glyph) = (scriptStyle, scriptGlyph);
         }
 #pragma warning restore CS8524

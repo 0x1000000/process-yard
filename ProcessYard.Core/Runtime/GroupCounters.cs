@@ -95,66 +95,50 @@ public sealed record GroupCounters(
 
                 if (!target.RunApplication && RunSnapshot.GetScriptStatus(snapshot) is { } scriptStatus)
                 {
-                    switch (scriptStatus)
+                    if (Enum.IsDefined(scriptStatus))
                     {
-                        case ScriptRunResult.Succeeded:
-                            completed++;
-                            break;
-                        case ScriptRunResult.Failed:
-                            failed++;
-                            break;
-                        case ScriptRunResult.Cancelled:
-                            cancelled++;
-                            break;
-                        case ScriptRunResult.NotRun:
-                            notRun++;
-                            break;
+#pragma warning disable CS8524 // Unnamed script results are excluded above.
+                        (completed, failed, cancelled, notRun) = scriptStatus switch
+                        {
+                            ScriptRunResult.Succeeded => (completed + 1, failed, cancelled, notRun),
+                            ScriptRunResult.Failed => (completed, failed + 1, cancelled, notRun),
+                            ScriptRunResult.Cancelled => (completed, failed, cancelled + 1, notRun),
+                            ScriptRunResult.NotRun => (completed, failed, cancelled, notRun + 1)
+                        };
+#pragma warning restore CS8524
                     }
 
                     continue;
                 }
 
-                switch (state)
+                if (!Enum.IsDefined(state))
                 {
-                    case ProcessState.Stopped:
-                        if (target.RunApplication)
-                        {
-                            stopped++;
-                        }
-
-                        break;
-                    case ProcessState.Preparing:
-                        preparing++;
-                        if (!target.RunApplication)
-                        {
-                            scriptsRunning++;
-                        }
-
-                        break;
-                    case ProcessState.AwaitingStartupKeyword:
-                        preparing++;
-                        awaitingReadiness++;
-                        break;
-                    case ProcessState.Stopping:
-                        stopping++;
-                        break;
-                    case ProcessState.Completed:
-                        completed++;
-                        break;
-                    case ProcessState.Failed:
-                        failed++;
-                        break;
-                    case ProcessState.Running:
-                    case ProcessState.StartupTimedOut:
-                    case ProcessState.Processing:
-                    case ProcessState.WaitingAfterFailure:
-                        running++;
-                        break;
-                    case ProcessState.WaitingAfterSuccess:
-                        running++;
-                        waitingAfterSuccess++;
-                        break;
+                    continue;
                 }
+
+#pragma warning disable CS8524 // Unnamed process states are excluded above.
+                var totals = state switch
+                {
+                    ProcessState.Stopped => CountState(stopped: target.RunApplication ? 1 : 0),
+                    ProcessState.Preparing => CountState(preparing: 1, scriptsRunning: target.RunApplication ? 0 : 1),
+                    ProcessState.AwaitingStartupKeyword => CountState(preparing: 1, awaitingReadiness: 1),
+                    ProcessState.Stopping => CountState(stopping: 1),
+                    ProcessState.Completed => CountState(completed: 1),
+                    ProcessState.Failed => CountState(failed: 1),
+                    ProcessState.Running or ProcessState.StartupTimedOut or ProcessState.Processing
+                        or ProcessState.WaitingAfterFailure => CountState(running: 1),
+                    ProcessState.WaitingAfterSuccess => CountState(running: 1, waitingAfterSuccess: 1)
+                };
+#pragma warning restore CS8524
+                stopped += totals.Stopped;
+                preparing += totals.Preparing;
+                scriptsRunning += totals.ScriptsRunning;
+                awaitingReadiness += totals.AwaitingReadiness;
+                stopping += totals.Stopping;
+                completed += totals.Completed;
+                failed += totals.Failed;
+                running += totals.Running;
+                waitingAfterSuccess += totals.WaitingAfterSuccess;
             }
 
             var counts = new GroupCounters(
@@ -189,6 +173,19 @@ public sealed record GroupCounters(
                 lifecycle[state] = lifecycle.GetValueOrDefault(state) + count;
             }
         }
+
+        static (int Stopped, int Preparing, int ScriptsRunning, int AwaitingReadiness, int Stopping, int Completed, int Failed,
+            int Running, int WaitingAfterSuccess) CountState(
+                int stopped = 0,
+                int preparing = 0,
+                int scriptsRunning = 0,
+                int awaitingReadiness = 0,
+                int stopping = 0,
+                int completed = 0,
+                int failed = 0,
+                int running = 0,
+                int waitingAfterSuccess = 0) => (stopped, preparing, scriptsRunning, awaitingReadiness, stopping, completed,
+            failed, running, waitingAfterSuccess);
     }
 
     public bool HasApplication { get; private init; }

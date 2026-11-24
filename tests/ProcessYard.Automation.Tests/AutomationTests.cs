@@ -199,7 +199,10 @@ public sealed class AutomationTests
             call.EnsureSuccessStatusCode();
             var response = await call.Content.ReadAsStringAsync();
             if (call.Content.Headers.ContentType?.MediaType == "text/event-stream")
+            {
                 response = response.Split('\n').Single(line => line.StartsWith("data:", StringComparison.Ordinal))[5..].Trim();
+            }
+
             using var result = JsonDocument.Parse(response);
             var toolResult = result.RootElement.GetProperty("result");
             using var content = JsonDocument.Parse(toolResult.GetProperty("content")[0].GetProperty("text").GetString()!);

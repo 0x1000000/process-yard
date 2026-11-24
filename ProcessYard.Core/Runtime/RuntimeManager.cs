@@ -917,13 +917,20 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                                 return;
                             }
 
-                            var initial = launch.EffectiveMonitoring switch
+                            var monitoring = launch.EffectiveMonitoring;
+                            if (!Enum.IsDefined(monitoring))
+                            {
+                                throw new InvalidOperationException("Unsupported monitoring mode.");
+                            }
+
+#pragma warning disable CS8524 // Unnamed monitoring modes are rejected above.
+                            var initial = monitoring switch
                             {
                                 MonitoringMode.None => ProcessState.Running,
                                 MonitoringMode.ContinuousProcessing => ProcessState.Processing,
-                                MonitoringMode.StartupReadiness => ProcessState.AwaitingStartupKeyword,
-                                _ => throw new InvalidOperationException("Unsupported monitoring mode.")
+                                MonitoringMode.StartupReadiness => ProcessState.AwaitingStartupKeyword
                             };
+#pragma warning restore CS8524
                             this._logger?.LogInformation(
                                 "Managed process launched for {TargetId} with state {State}, PID {ProcessId}, after {ElapsedMilliseconds:F1} ms",
                                 entry.Id,

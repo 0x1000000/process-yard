@@ -2,9 +2,13 @@
 
 **One place to run your development stack — for you and your coding agent.**
 
+[![ProcessYard in dark mode with three running project groups and a live frontend rebuild](docs/screenshots/processyard-watch-mode.png)](docs/screenshots/processyard-watch-mode.png)
+
 ProcessYard is a Windows desktop app for managing local development processes. Instead of juggling terminal windows for your frontend, backend, workers, and build scripts, you can organize them into groups, start them together, and monitor their output in one place.
 
 It also includes a built-in **Model Context Protocol (MCP) server**, allowing AI coding agents to run and inspect your applications using the same configuration.
+
+[Browse the screenshot gallery](docs/screenshots/README.md) to see a multi-service stack start, stream logs, and rebuild a frontend in watch mode.
 
 ## Why ProcessYard?
 
@@ -48,6 +52,55 @@ When upgrading from a build with the previous filename, update any shortcuts or 
 1. In ProcessYard, open **Settings → Local automation** and make sure **Enable local automation** is checked. If you changed a setting, save it and restart ProcessYard.
 2. Copy the loopback URL from **Automation binding** and append `/mcp`. With the default binding, the full MCP URL is `http://127.0.0.1:5189/mcp`.
 3. Select **Reveal bearer token** and copy the token. In your agent's MCP settings, add an HTTP server using the full MCP URL and set the `Authorization` header to `Bearer <token>`, replacing `<token>` with the copied value.
+
+The examples below use the default MCP URL. If you already have other servers configured, add the `process-yard` entry alongside them in your user-level settings.
+
+### GitHub Copilot CLI
+
+Edit `%USERPROFILE%\.copilot\mcp-config.json`. [GitHub Copilot CLI MCP configuration](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#mcp-server-configuration)
+
+```json
+{
+  "mcpServers": {
+    "process-yard": {
+      "type": "http",
+      "url": "http://127.0.0.1:5189/mcp",
+      "headers": {
+        "Authorization": "Bearer <token>"
+      },
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+### Codex
+
+Edit `%USERPROFILE%\.codex\config.toml`. [Codex MCP configuration](https://developers.openai.com/codex/mcp)
+
+```toml
+[mcp_servers.process-yard]
+url = "http://127.0.0.1:5189/mcp"
+http_headers = { Authorization = "Bearer <token>" }
+```
+
+### Claude Code
+
+Edit `%USERPROFILE%\.claude.json`. [Claude Code MCP configuration](https://code.claude.com/docs/en/mcp)
+
+```json
+{
+  "mcpServers": {
+    "process-yard": {
+      "type": "http",
+      "url": "http://127.0.0.1:5189/mcp",
+      "headers": {
+        "Authorization": "Bearer <token>"
+      }
+    }
+  }
+}
+```
 
 Once connected, your agent can:
 

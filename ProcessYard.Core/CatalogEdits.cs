@@ -16,23 +16,30 @@ public static class CatalogEdits
         var index = Find(catalog.Applications, item => item.Id, replacingId);
         var entries = catalog.Applications.SetItem(index, CatalogEntryIdentity.Preserve(catalog.Applications[index], entry));
         if (!string.Equals(replacingId, entry.Id, StringComparison.Ordinal))
+        {
             entries = entries.Select(item => Ids.Equals(item.TargetId, replacingId)
                     ? CatalogEntryIdentity.Preserve(item, item with { TargetId = entry.Id })
                     : item
                 )
                 .ToImmutableArray();
+        }
+
         return catalog with { Applications = entries };
     }
 
     public static Catalog SaveGroup(Catalog catalog, Group group, string? replacingId = null)
     {
         if (replacingId is null)
+        {
             return catalog with { Groups = catalog.Groups.Add(group) };
+        }
 
         var index = Find(catalog.Groups, item => item.Id, replacingId);
         var groups = catalog.Groups.SetItem(index, CatalogGroupIdentity.Preserve(catalog.Groups[index], group));
         if (string.Equals(replacingId, group.Id, StringComparison.Ordinal))
+        {
             return catalog with { Groups = groups };
+        }
 
         return catalog with
         {
@@ -82,9 +89,14 @@ public static class CatalogEdits
         var index = Find(catalog.Applications, entry => entry.Id, id);
         var entry = catalog.Applications[index];
         if (entry.TargetId is not null)
+        {
             return catalog with { Applications = catalog.Applications.RemoveAt(index) };
+        }
+
         if (isActive(entry.Id))
+        {
             throw new InvalidOperationException("Stop the active target before deleting it.");
+        }
 
         return catalog with
         {
@@ -104,7 +116,9 @@ public static class CatalogEdits
     {
         var original = catalog.Applications[Find(catalog.Applications, entry => entry.Id, id)];
         if (original.TargetId is not null)
+        {
             throw new InvalidOperationException("Select the application to make an independent copy.");
+        }
 
         var copy = original with
         {
@@ -241,7 +255,10 @@ public static class CatalogEdits
     {
         for (var index = 0; index < items.Length; index++)
             if (Ids.Equals(getId(items[index]), id))
+            {
                 return index;
+            }
+
         throw new KeyNotFoundException($"Unknown catalog ID '{id}'.");
     }
 

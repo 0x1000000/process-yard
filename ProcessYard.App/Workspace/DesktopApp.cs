@@ -37,10 +37,7 @@ internal sealed partial class DesktopApp(
     private static readonly string[] ThemeChoices =
         [DesktopThemeNames.System, DesktopThemeNames.Light, DesktopThemeNames.WarmLight, DesktopThemeNames.Dark];
 
-    private readonly string _preferencesPath = Path.Combine(
-        Path.GetDirectoryName(settingsPath)!,
-        DesktopPreferences.FileName
-    );
+    private readonly string _preferencesPath = Path.Combine(Path.GetDirectoryName(settingsPath)!, DesktopPreferences.FileName);
 
     private DesktopPreferences _preferences = new();
     private Action? _requestShutdown;
@@ -124,7 +121,10 @@ internal sealed partial class DesktopApp(
             window.Closing += (_, args) =>
             {
                 if (exiting)
+                {
                     return;
+                }
+
                 args.Cancel = true;
                 SaveWindowPreferences();
                 window.Hide();
@@ -424,7 +424,10 @@ internal sealed partial class DesktopApp(
                 desktop.MainWindow ??= window;
                 window.Show();
                 if (window.WindowState == WindowState.Minimized)
+                {
                     window.WindowState = WindowState.Normal;
+                }
+
                 window.Activate();
             }
         }

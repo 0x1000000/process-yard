@@ -18,6 +18,14 @@
             <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)' == 'aspnetcorev2_inprocess.dll'"/>
         </ItemGroup>
     </Target>
+    <Target Name="UsePatchedNativeAotCompiler" BeforeTargets="ProcessFrameworkReferences">
+        <!-- GHSA-p3jp-9v83-76w9 affects .NET 10 compiler packs earlier than 10.0.14. -->
+        <ItemGroup>
+            <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler"
+                                 Condition="'%(KnownILCompilerPack.TargetFramework)' == 'net10.0' and $([MSBuild]::VersionLessThan('%(KnownILCompilerPack.ILCompilerPackVersion)', '10.0.14'))"
+                                 ILCompilerPackVersion="10.0.15"/>
+        </ItemGroup>
+    </Target>
     <ItemGroup>
         <Compile Remove="DebugUi/**/*.cs" Condition="'$(Configuration)' != 'Debug'"/>
         <AvaloniaResource Include="Assets/ProcessYard.ico"/>

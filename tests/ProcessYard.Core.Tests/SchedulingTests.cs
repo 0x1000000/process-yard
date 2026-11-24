@@ -28,9 +28,15 @@ public sealed class SchedulingTests
                 var id = occurrence.Occurrence.Id;
                 entered.Enqueue(id);
                 if (id == "first")
+                {
                     await releaseFirst.Task;
+                }
+
                 if (id == "parallel")
+                {
                     parallelStarted.SetResult();
+                }
+
                 return new WorkResult(true);
             }
         );

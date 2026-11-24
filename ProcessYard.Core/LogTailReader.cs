@@ -40,7 +40,9 @@ internal static class LogTailReader
         var (encoding, bomLength, unit) = DetectEncoding(prefix);
         var contentLength = length - bomLength;
         if (contentLength == 0)
+        {
             return new([], false);
+        }
 
         // Enough bytes for every character that could fit, plus line separators and one boundary.
         var budget = (long)maxCharacters * 4 + ((long)maxLines + 2) * 2 * unit;
@@ -62,7 +64,10 @@ internal static class LogTailReader
             {
                 first = FindLineFeed(tail, encoding, unit);
                 if (first < 0)
+                {
                     return new([], true);
+                }
+
                 first += unit;
             }
         }
@@ -73,7 +78,9 @@ internal static class LogTailReader
         var characters = 0;
         var terminated = end != 0 && text[end - 1] == '\n';
         if (terminated)
+        {
             end--;
+        }
 
         while (end >= 0 && text.Length != 0)
         {
@@ -81,7 +88,9 @@ internal static class LogTailReader
             var start = separator + 1;
             var count = end - start;
             if (terminated && count > 0 && text[end - 1] == '\r')
+            {
                 count--;
+            }
 
             if (newestFirst.Count == maxLines || count > maxCharacters - characters)
             {
@@ -102,11 +111,20 @@ internal static class LogTailReader
     private static (Encoding Encoding, int BomLength, int Unit) DetectEncoding(byte[] prefix)
     {
         if (prefix.AsSpan().StartsWith(Encoding.UTF8.Preamble))
+        {
             return (Encoding.UTF8, 3, 1);
+        }
+
         if (prefix.AsSpan().StartsWith(Encoding.Unicode.Preamble))
+        {
             return (Encoding.Unicode, 2, 2);
+        }
+
         if (prefix.AsSpan().StartsWith(Encoding.BigEndianUnicode.Preamble))
+        {
             return (Encoding.BigEndianUnicode, 2, 2);
+        }
+
         return (Encoding.UTF8, 0, 1);
     }
 
@@ -115,7 +133,10 @@ internal static class LogTailReader
         var lineFeed = encoding.GetBytes("\n");
         for (var index = 0; index <= bytes.Length - unit; index += unit)
             if (bytes.AsSpan(index, unit).SequenceEqual(lineFeed))
+            {
                 return index;
+            }
+
         return -1;
     }
 }

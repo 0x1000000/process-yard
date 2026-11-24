@@ -212,9 +212,11 @@ internal static partial class CatalogTools
             }
 
             if (call?.Name == ListTool.Name)
+            {
                 return ValueTask.FromResult(
                     Result(JsonSerializer.Serialize(List(applications, catalog), AutomationJson.Default.CatalogObservationArray))
                 );
+            }
 
             if (call?.Name == GetTool.Name && call.Arguments is { } arguments &&
                 arguments.TryGetValue(AutomationParameterNames.Id, out var id) && id.ValueKind == JsonValueKind.String)

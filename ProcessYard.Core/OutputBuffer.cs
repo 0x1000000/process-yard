@@ -48,7 +48,9 @@ internal sealed class OutputBuffer(string targetId, string stepId, int lineLimit
     public OutputPage Read(long? after = null, int limit = OutputReadLimits.DefaultStepLines)
     {
         if (limit is < OutputReadLimits.MinLines or > OutputReadLimits.MaxStepLines)
+        {
             throw new ArgumentOutOfRangeException(nameof(limit));
+        }
 
         lock (this._gate)
         {

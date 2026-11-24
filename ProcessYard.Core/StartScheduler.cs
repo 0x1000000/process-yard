@@ -31,7 +31,9 @@ internal sealed class StartScheduler(
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (child.Work is { } work)
+            {
                 return [await RunWorkAsync(work)];
+            }
 
             var tasks = new List<Task<ImmutableArray<StartObservation>>>(child.Children.Length);
             Task serial = Task.CompletedTask;

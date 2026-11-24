@@ -159,7 +159,10 @@ internal static class Program
         {
             var mutex = new Mutex(false, name, out var created);
             if (created)
+            {
                 return mutex;
+            }
+
             mutex.Dispose();
             return null;
         }
