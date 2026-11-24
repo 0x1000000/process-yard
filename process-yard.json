@@ -5,7 +5,7 @@
       "name": "ProcessYard",
       "groupBehavior": {
         "groupId": null,
-        "includeInFolderActions": false,
+        "includeInFolderActions": true,
         "allowParallelStart": false,
         "disregardGroupSteps": false
       },

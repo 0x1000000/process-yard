@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Mime;
 using System.Security.Cryptography;
 using System.Text;
@@ -6,8 +7,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using ProcessYard.Core;
-using ProcessYard.Core.Automation;
 using ProcessYard.Core.Preferences;
 using ProcessYard.Core.Runtime;
 
@@ -15,6 +16,7 @@ namespace ProcessYard.Automation;
 
 public static class AutomationHost
 {
+    private static readonly object ToolFailureLogged = new();
     private const string BearerScheme = "Bearer";
 
     public static async Task<WebApplication> StartAsync(
@@ -22,7 +24,8 @@ public static class AutomationHost
         ManagerSettings settings,
         RuntimeManager? runtime = null,
         Action? shutdown = null,
-        McpInteractionLog? interactionLog = null)
+        McpInteractionLog? interactionLog = null,
+        ILoggerFactory? logging = null)
     {
         if (!ManagerSettingsValidation.TryGetBinding(settings.Binding, out var ip, out var port) || ip is null)
         {
@@ -36,9 +39,16 @@ public static class AutomationHost
 
         var credential = Encoding.UTF8.GetBytes($"{BearerScheme} {settings.Token}");
         var builder = WebApplication.CreateSlimBuilder();
+        var logger = logging?.CreateLogger(typeof(AutomationHost).FullName!);
+        if (logger is not null)
+        {
+            // Framework and MCP logs can contain request or exception data.
+            builder.Logging.ClearProviders();
+        }
+
         builder.WebHost.ConfigureKestrel(server => server.Listen(ip, port));
         var contextAccessor = new HttpContextAccessor();
-        if (shutdown is not null)
+        if (shutdown is not null || logger is not null)
         {
             builder.Services.AddSingleton<IHttpContextAccessor>(contextAccessor);
         }
@@ -66,9 +76,62 @@ public static class AutomationHost
             },
             shutdown is not null,
             interactionLog,
-            settings.Token!
+            settings.Token!,
+            logger,
+            () =>
+            {
+                if (contextAccessor.HttpContext is { } context)
+                {
+                    context.Items[ToolFailureLogged] = true;
+                }
+            }
         );
         var app = builder.Build();
+
+        if (logger is not null)
+        {
+            app.Use(async (HttpContext context, RequestDelegate next) =>
+                {
+                    var started = Stopwatch.GetTimestamp();
+                    try
+                    {
+                        await next(context);
+                        var status = context.Response.StatusCode;
+                        if (status >= StatusCodes.Status400BadRequest && context.Items.ContainsKey(ToolFailureLogged))
+                        {
+                            return;
+                        }
+
+                        logger.Log(
+                            status >= StatusCodes.Status500InternalServerError ? LogLevel.Error :
+                            status >= StatusCodes.Status400BadRequest ? LogLevel.Warning :
+                            context.Request.Path == AutomationPaths.Mcp ? LogLevel.Debug : LogLevel.Information,
+                            "Automation request completed with status {StatusCode} in {ElapsedMilliseconds} ms",
+                            status,
+                            Stopwatch.GetElapsedTime(started).TotalMilliseconds
+                        );
+                    }
+                    catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                    {
+                        logger.LogDebug("Automation request was cancelled");
+                        throw;
+                    }
+                    catch (Exception exception)
+                    {
+                        if (!context.Items.ContainsKey(ToolFailureLogged))
+                        {
+                            logger.LogError(
+                                "Automation request failed ({ErrorType}, {ErrorCode})",
+                                exception.GetType().Name,
+                                exception.HResult
+                            );
+                        }
+
+                        throw;
+                    }
+                }
+            );
+        }
 
         app.Use(async (HttpContext context, RequestDelegate next) =>
             {
@@ -132,6 +195,7 @@ public static class AutomationHost
         try
         {
             await app.StartAsync();
+            logger?.LogInformation("Local automation started");
             return app;
         }
         catch

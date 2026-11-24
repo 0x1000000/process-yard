@@ -1,7 +1,6 @@
-using ProcessYard.Core.Automation;
 using Xunit;
 
-namespace ProcessYard.Core.Tests;
+namespace ProcessYard.Automation.Tests;
 
 public sealed class McpInteractionLogTests
 {

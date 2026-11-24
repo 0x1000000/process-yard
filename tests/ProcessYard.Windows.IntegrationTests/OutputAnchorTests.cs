@@ -1,6 +1,7 @@
+using ProcessYard.App.Output;
 using Xunit;
 
-namespace ProcessYard.Core.Tests;
+namespace ProcessYard.Windows.IntegrationTests;
 
 public sealed class OutputAnchorTests
 {

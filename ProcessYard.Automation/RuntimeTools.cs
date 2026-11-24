@@ -34,20 +34,31 @@ internal static class RuntimeTools
         Create(
             GetStepOutputTool,
             "Read a page of output from a step.",
-            FormattableString.Invariant($$$"""{"{{{AutomationParameterNames.StepId}}}":{"type":"string"},"{{{AfterSequenceParameter}}}":{"type":"integer","minimum":0},"{{{AutomationParameterNames.Limit}}}":{"type":"integer","minimum":{{{OutputReadLimits.MinLines}}},"maximum":{{{OutputReadLimits.MaxStepLines}}}}}"""),
+            FormattableString.Invariant(
+                $$$"""{"{{{AutomationParameterNames.StepId}}}":{"type":"string"},"{{{AfterSequenceParameter}}}":{"type":"integer","minimum":0},"{{{AutomationParameterNames.Limit}}}":{"type":"integer","minimum":{{{OutputReadLimits.MinLines}}},"maximum":{{{OutputReadLimits.MaxStepLines}}}}}"""
+            ),
             AutomationParameterNames.StepId
         ),
-        Create(ClearStepOutputTool, "Clear retained output from a step.", $$$"""{"{{{AutomationParameterNames.StepId}}}":{"type":"string"}}""", AutomationParameterNames.StepId),
+        Create(
+            ClearStepOutputTool,
+            "Clear retained output from a step.",
+            $$$"""{"{{{AutomationParameterNames.StepId}}}":{"type":"string"}}""",
+            AutomationParameterNames.StepId
+        ),
         Create(
             GetLogOutputTool,
             "Read the current watched log tail.",
-            FormattableString.Invariant($$$"""{"{{{AutomationParameterNames.MaxLines}}}":{"type":"integer","minimum":{{{OutputReadLimits.MinLines}}},"maximum":{{{OutputReadLimits.MaxLogLines}}}}}""")
+            FormattableString.Invariant(
+                $$$"""{"{{{AutomationParameterNames.MaxLines}}}":{"type":"integer","minimum":{{{OutputReadLimits.MinLines}}},"maximum":{{{OutputReadLimits.MaxLogLines}}}}}"""
+            )
         ),
         Create(GetLogFilePathTool, "Read the selected log path and watch status.", "{}"),
         Create(
             WaitForStatusTool,
             "Wait for the first matching lifecycle transition.",
-            FormattableString.Invariant($$$"""{"{{{StatusesParameter}}}":{"type":"array","items":{"type":"string"},"minItems":1},"{{{AfterTransitionParameter}}}":{"type":"integer","minimum":0},"{{{TimeoutSecondsParameter}}}":{"type":"integer","minimum":0,"maximum":{{{MaxWaitSeconds}}}}}"""),
+            FormattableString.Invariant(
+                $$$"""{"{{{StatusesParameter}}}":{"type":"array","items":{"type":"string"},"minItems":1},"{{{AfterTransitionParameter}}}":{"type":"integer","minimum":0},"{{{TimeoutSecondsParameter}}}":{"type":"integer","minimum":0,"maximum":{{{MaxWaitSeconds}}}}}"""
+            ),
             StatusesParameter
         )
     ];
@@ -59,8 +70,8 @@ internal static class RuntimeTools
         CancellationToken cancellationToken)
     {
         var arguments = call.Arguments;
-        if (arguments is null || !arguments.TryGetValue(AutomationParameterNames.Id, out var idValue) || idValue.ValueKind != JsonValueKind.String ||
-            idValue.GetString() is not { } requested)
+        if (arguments is null || !arguments.TryGetValue(AutomationParameterNames.Id, out var idValue) ||
+            idValue.ValueKind != JsonValueKind.String || idValue.GetString() is not { } requested)
         {
             return CatalogTools.Result("A valid application or link ID is required.", true);
         }
@@ -92,7 +103,14 @@ internal static class RuntimeTools
                         }
                     );
                 case GetLogOutputTool:
-                    var log = runtime.ReadLog(id, (int)(Number(AutomationParameterNames.MaxLines, OutputReadLimits.MaxLogLines, OutputReadLimits.MinLines) ?? AutomationDefaults.LogLines));
+                    var log = runtime.ReadLog(
+                        id,
+                        (int)(Number(
+                            AutomationParameterNames.MaxLines,
+                            OutputReadLimits.MaxLogLines,
+                            OutputReadLimits.MinLines
+                        ) ?? AutomationDefaults.LogLines)
+                    );
                     return log is null
                         ? CatalogTools.Result(AutomationMessages.ManagedAppNotFound, true)
                         : CatalogTools.Result(JsonSerializer.Serialize(log, RuntimeJson.Default.LogObservation));
@@ -108,7 +126,8 @@ internal static class RuntimeTools
                         id,
                         RequiredString(AutomationParameterNames.StepId),
                         Number(AfterSequenceParameter, long.MaxValue),
-                        (int)(Number(AutomationParameterNames.Limit, OutputReadLimits.MaxStepLines, OutputReadLimits.MinLines) ?? OutputReadLimits.DefaultStepLines)
+                        (int)(Number(AutomationParameterNames.Limit, OutputReadLimits.MaxStepLines, OutputReadLimits.MinLines) ??
+                              OutputReadLimits.DefaultStepLines)
                     );
                     return page is null
                         ? MissingStep()
@@ -210,7 +229,6 @@ internal static class RuntimeTools
             );
         }
     }
-
 
     private static CallToolResult MissingStep() => CatalogTools.Result("Application step was not found.", true);
 

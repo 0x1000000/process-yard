@@ -4,7 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using ProcessYard.App.Workspace;
-using ProcessYard.Core.Automation;
+using ProcessYard.Automation;
 
 namespace ProcessYard.App.Settings;
 

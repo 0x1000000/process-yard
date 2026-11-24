@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using ProcessYard.Core.Preferences;
 using Xunit;
 
@@ -14,7 +15,15 @@ public sealed class ManagerSettingsTests
             var path = Path.Combine(directory.FullName, "settings.json");
             var first = await ManagerSettingsStore.OpenAsync(path);
             Assert.Matches("^[0-9A-F]{64}$", first.Token);
-            var changed = first with { RetainedLines = 25, DefinitionPath = Path.Combine(directory.FullName, "other.json") };
+            Assert.Null(first.InternalLogging);
+            await File.WriteAllTextAsync(path, """{"token":"a-valid-synthetic-legacy-token"}""");
+            Assert.Null((await ManagerSettingsStore.OpenAsync(path)).InternalLogging);
+            var changed = first with
+            {
+                RetainedLines = 25,
+                DefinitionPath = Path.Combine(directory.FullName, "other.json"),
+                InternalLogging = new(true, LogLevel.Debug, 2, 3)
+            };
             await ManagerSettingsStore.SaveAsync(path, changed);
             Assert.Equal(changed, await ManagerSettingsStore.OpenAsync(path));
 
@@ -38,6 +47,20 @@ public sealed class ManagerSettingsTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData(LogLevel.None, 10, 5, "Choose a valid minimum log level.")]
+    [InlineData((LogLevel)42, 10, 5, "Choose a valid minimum log level.")]
+    [InlineData(LogLevel.Information, 0, 5, "Log file size and retention must both be positive.")]
+    [InlineData(LogLevel.Information, 10, -1, "Log file size and retention must both be positive.")]
+    public void ValidatesInternalLogging(LogLevel level, int size, int count, string expected)
+    {
+        var settings = new ManagerSettings(
+            Token: ManagerSettingsStore.GenerateToken(),
+            InternalLogging: new(true, level, size, count)
+        );
+        Assert.Equal(expected, ManagerSettingsValidation.Validate(settings));
     }
 
     [Theory]

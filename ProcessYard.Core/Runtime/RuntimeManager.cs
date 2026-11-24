@@ -1,10 +1,12 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 using ProcessYard.Core.Logs;
 using ProcessYard.Core.Transitions;
 
 namespace ProcessYard.Core.Runtime;
 
-public sealed class RuntimeManager : IAsyncDisposable
+public sealed partial class RuntimeManager : IAsyncDisposable
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, StartOperation> _restartingTargets = new(StringComparer.OrdinalIgnoreCase);
@@ -17,16 +19,22 @@ public sealed class RuntimeManager : IAsyncDisposable
     private readonly CatalogStore catalog;
     private readonly IProcessRunner runner;
     private readonly ManagerSettings settings;
+    private readonly ILogger<RuntimeManager>? _logger;
     private readonly Dictionary<string, (LogWatch Definition, LogMonitor Monitor)> _logs = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<Task> _retiredLogs = [];
     private TaskCompletionSource _runtimeChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _disposed;
 
-    public RuntimeManager(CatalogStore catalog, IProcessRunner runner, ManagerSettings settings)
+    public RuntimeManager(
+        CatalogStore catalog,
+        IProcessRunner runner,
+        ManagerSettings settings,
+        ILogger<RuntimeManager>? logger = null)
     {
         this.catalog = catalog;
         this.runner = runner;
         this.settings = settings;
+        this._logger = logger;
         catalog.Committed += this.UpdateWatches;
         this.UpdateWatches();
     }
@@ -234,7 +242,8 @@ public sealed class RuntimeManager : IAsyncDisposable
         string? reserved = null;
         try
         {
-            await this.catalog.CommitAsync(id,
+            await this.catalog.CommitAsync(
+                id,
                 document =>
                 {
                     lock (this._gate)
@@ -291,21 +300,37 @@ public sealed class RuntimeManager : IAsyncDisposable
     public Task UnlinkGroupFileAsync(Guid registrationId, CancellationToken cancellationToken = default)
         => this.catalog.ChangeGroupFileAsync(registrationId, false, this.DrainGroupFileAsync, cancellationToken);
 
-    public Task SaveLinkedRootAsync(Guid registrationId, Group group, string groupNamespace, Catalog expectedSource,
+    public Task SaveLinkedRootAsync(
+        Guid registrationId,
+        Group group,
+        string groupNamespace,
+        Catalog expectedSource,
         CancellationToken cancellationToken = default)
-        => this.catalog.ChangeGroupFileAsync(registrationId, false, this.DrainGroupFileAsync, cancellationToken,
-            groupNamespace, group, expectedSource);
+        => this.catalog.ChangeGroupFileAsync(
+            registrationId,
+            false,
+            this.DrainGroupFileAsync,
+            cancellationToken,
+            groupNamespace,
+            group,
+            expectedSource
+        );
 
     public async Task<WorkResult> StartAsync(string id)
     {
         var topology = new CatalogTopology(this.catalog.Current);
         var occurrence = topology.IndividualStart(id);
+        this._logger?.LogInformation("Start requested for {TargetId}", occurrence.Target.Id);
         var result = await this.StartBranchAsync(new(false, [], occurrence), occurrence.Prerequisites.IsEmpty ? null : topology);
         return result.IsEmpty ? new(false, "Start was cancelled.") : result[^1].Result;
     }
 
     public Task<ImmutableArray<StartObservation>> StartFolderAsync(string? id = null)
-        => this.StartBranchAsync(new CatalogTopology(this.catalog.Current).FolderStart(id));
+    {
+        var branch = new CatalogTopology(this.catalog.Current).FolderStart(id);
+        this._logger?.LogInformation("Group start requested");
+        return this.StartBranchAsync(branch);
+    }
 
     public Task StopAsync(string id)
         => this.StopTargetsAsync([Key(new CatalogTopology(this.catalog.Current).IndividualStart(id).Target)]);
@@ -318,6 +343,7 @@ public sealed class RuntimeManager : IAsyncDisposable
     {
         var topology = new CatalogTopology(this.catalog.Current);
         var occurrence = topology.IndividualStart(id);
+        this._logger?.LogInformation("Restart requested for {TargetId}", occurrence.Target.Id);
         var targetId = Key(occurrence.Target);
         using var cancellation = new CancellationTokenSource();
         var restart = new StartOperation(cancellation);
@@ -328,6 +354,10 @@ public sealed class RuntimeManager : IAsyncDisposable
                 this._runs.TryGetValue(targetId, out var run) && run.Cancellation.IsCancellationRequested ||
                 !this._restartingTargets.TryAdd(targetId, restart))
             {
+                this._logger?.LogWarning(
+                    "Restart rejected for {TargetId} because another lifecycle operation is pending",
+                    occurrence.Target.Id
+                );
                 return new(false, "The target is already stopping or has another lifecycle operation pending.");
             }
         }
@@ -354,6 +384,7 @@ public sealed class RuntimeManager : IAsyncDisposable
 
     public async Task<ImmutableArray<StartObservation>> RestartActiveAsync(string? id = null)
     {
+        this._logger?.LogInformation("Restart requested for active applications");
         var branch = new CatalogTopology(this.catalog.Current).FolderStart(id);
         var selected = new Dictionary<string, Entry>(Ids);
         using var cancellation = new CancellationTokenSource();
@@ -549,7 +580,7 @@ public sealed class RuntimeManager : IAsyncDisposable
                     operation.GroupOutput.Add(stepId, execution);
                 }
 
-                var result = await this.RunPreparationAsync(this.catalog.ResolvePreparation(group.Id, step), execution, cancellationToken);
+                var result = await this.RunPreparationAsync(group.Id, step, execution, cancellationToken);
                 if (result is not (null or 0))
                 {
                     return new(false, $"Group step '{step.Name}' exited with code {result}.");
@@ -576,6 +607,10 @@ public sealed class RuntimeManager : IAsyncDisposable
                 cancellationToken.ThrowIfCancellationRequested();
                 if (this._deletingTargets.Contains(Key(entry)))
                 {
+                    this._logger?.LogWarning(
+                        "Start rejected for {TargetId} because the application is being removed or reloaded",
+                        entry.Id
+                    );
                     return new(false, "The application is being removed or reloaded.");
                 }
 
@@ -642,6 +677,7 @@ public sealed class RuntimeManager : IAsyncDisposable
                     => this._deletingTargets.Contains(Key(work.Target)) || !existingTargets.Contains(Key(work.Target))
                 ))
             {
+                this._logger?.LogWarning("Start rejected because a selected managed target was removed or is being removed");
                 return occurrences.Select(static work => new StartObservation(
                             work,
                             new(false, "A selected target was removed or is being removed."),
@@ -683,13 +719,12 @@ public sealed class RuntimeManager : IAsyncDisposable
                 await Task.WhenAll(peerCleanup);
             }
 
-            return await new StartScheduler(new OperationExecutor(this, operation), RecordPrerequisiteFailure).RunAsync(
-                branch,
-                cancellation.Token
-            );
+            return await new StartScheduler(new OperationExecutor(this, operation), RecordPrerequisiteFailure, this._logger)
+                .RunAsync(branch, cancellation.Token);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
+            this._logger?.LogDebug("Managed start operation was cancelled");
             return [];
         }
         finally
@@ -798,6 +833,7 @@ public sealed class RuntimeManager : IAsyncDisposable
 
     private async Task StopTargetsAsync(IEnumerable<string>? targets, StartOperation? exempt = null)
     {
+        this._logger?.LogDebug("Stopping managed targets");
         var cleanup = new List<Task>();
         lock (this._gate)
         {
@@ -829,10 +865,12 @@ public sealed class RuntimeManager : IAsyncDisposable
         }
 
         await Task.WhenAll(cleanup);
+        this._logger?.LogInformation("Managed target stop completed");
     }
 
     private async Task ExecuteAsync(Entry entry, Target target, Run run)
     {
+        var started = Stopwatch.GetTimestamp();
         var ranLocalStep = false;
         StepRun? launchRun = null;
         var token = run.Cancellation.Token;
@@ -847,7 +885,7 @@ public sealed class RuntimeManager : IAsyncDisposable
 
                 token.ThrowIfCancellationRequested();
                 ranLocalStep = true;
-                var exit = await this.RunPreparationAsync(this.catalog.ResolvePreparation(entry.Id, step), this.Capture(target, step.Id), token);
+                var exit = await this.RunPreparationAsync(entry.Id, step, this.Capture(target, step.Id), token);
                 if (exit is not (null or 0))
                 {
                     Finish(ProcessState.Failed, exit, $"Preparation step '{step.Name}' exited with code {exit}.");
@@ -867,9 +905,10 @@ public sealed class RuntimeManager : IAsyncDisposable
             Task timer = Task.CompletedTask;
             try
             {
-                var exit = await this.runner.LaunchAsync(
+                this._logger?.LogDebug("Dispatching managed launch for {TargetId}", entry.Id);
+                var exit = await this.runner.LaunchWithProcessIdAsync(
                     this.catalog.ResolveLaunch(entry.Id, launch),
-                    () =>
+                    processId =>
                     {
                         lock (this._gate)
                         {
@@ -885,6 +924,14 @@ public sealed class RuntimeManager : IAsyncDisposable
                                 MonitoringMode.StartupReadiness => ProcessState.AwaitingStartupKeyword,
                                 _ => throw new InvalidOperationException("Unsupported monitoring mode.")
                             };
+                            this._logger?.LogInformation(
+                                "Managed process launched for {TargetId} with state {State}, PID {ProcessId}, after {ElapsedMilliseconds:F1} ms",
+                                entry.Id,
+                                initial.ToString(),
+                                processId,
+                                Stopwatch.GetElapsedTime(started).TotalMilliseconds
+                            );
+                            target.Snapshot = target.Snapshot with { ProcessId = processId };
                             this.Publish(target, initial);
                             if (initial == ProcessState.AwaitingStartupKeyword)
                             {
@@ -907,12 +954,26 @@ public sealed class RuntimeManager : IAsyncDisposable
                                 this.Publish(target, next);
                                 if (next == ProcessState.Running)
                                 {
+                                    this._logger?.LogInformation(
+                                        "Process readiness confirmed for {TargetId}, PID {ProcessId}, after {ElapsedMilliseconds:F1} ms",
+                                        entry.Id,
+                                        target.Snapshot.ProcessId,
+                                        Stopwatch.GetElapsedTime(started).TotalMilliseconds
+                                    );
                                     run.Startup.TrySetResult(new(true));
                                 }
                             }
                         }
                     },
                     token
+                );
+                this._logger?.Log(
+                    exit == 0 ? LogLevel.Information : LogLevel.Warning,
+                    "Managed process exited for {TargetId} with code {ExitCode}, PID {ProcessId}, after {ElapsedMilliseconds:F1} ms",
+                    entry.Id,
+                    exit,
+                    target.Snapshot.ProcessId,
+                    Stopwatch.GetElapsedTime(started).TotalMilliseconds
                 );
                 Finish(
                     exit == 0 ? ProcessState.Completed : ProcessState.Failed,
@@ -935,8 +996,11 @@ public sealed class RuntimeManager : IAsyncDisposable
                     {
                         if (target.Snapshot.State == ProcessState.AwaitingStartupKeyword)
                         {
+                            this._logger?.LogWarning("Readiness timed out for {TargetId}", entry.Id);
+                            const string Failure = "The startup keyword was not observed before the deadline.";
+                            launchRun.Append(OutputStream.Manager, Failure);
                             this.Publish(target, ProcessState.StartupTimedOut);
-                            run.Startup.TrySetResult(new(false, "The startup keyword was not observed before the deadline."));
+                            run.Startup.TrySetResult(new(false, Failure));
                         }
                     }
                 }
@@ -947,6 +1011,13 @@ public sealed class RuntimeManager : IAsyncDisposable
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
+            this._logger?.LogDebug("Execution cancellation observed for {TargetId}", entry.Id);
+            this._logger?.LogInformation(
+                "Execution stopped for {TargetId}, PID {ProcessId}, after {ElapsedMilliseconds:F1} ms",
+                entry.Id,
+                target.Snapshot.ProcessId,
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds
+            );
             Finish(ProcessState.Stopped, failure: "Start was cancelled.");
         }
         catch (Exception exception)
@@ -956,6 +1027,12 @@ public sealed class RuntimeManager : IAsyncDisposable
                 run.StopFailure = exception.Message;
             }
 
+            this._logger?.LogError(
+                "Execution failed for {TargetId} ({ErrorType}, {ErrorCode})",
+                entry.Id,
+                exception.GetType().Name,
+                exception.HResult
+            );
             Finish(ProcessState.Failed, failure: exception.Message);
         }
         finally
@@ -972,6 +1049,11 @@ public sealed class RuntimeManager : IAsyncDisposable
         {
             lock (this._gate)
             {
+                if (state == ProcessState.Failed && failure is not null)
+                {
+                    launchRun?.Append(OutputStream.Manager, failure);
+                }
+
                 launchRun?.Finish(state, exit);
                 var scriptResult = target.Snapshot.ScriptResult;
                 if (!entry.RunApplication && ranLocalStep)
@@ -1003,22 +1085,46 @@ public sealed class RuntimeManager : IAsyncDisposable
     private StepRun CreateStep(string targetId, string id)
         => new(new(targetId, id, this.settings.RetainedLines, this.settings.RetainedCharacters));
 
-    private async Task<int?> RunPreparationAsync(Preparation definition, StepRun step, CancellationToken token)
+    private async Task<int?> RunPreparationAsync(string ownerId, Preparation definition, StepRun step, CancellationToken token)
     {
         try
         {
-            var exit = await this.runner.PrepareAsync(definition, step.Append, token);
+            this._logger?.LogDebug("Starting preparation for {TargetId}, step {StepId}", ownerId, definition.Id);
+            var resolved = this.catalog.ResolvePreparation(ownerId, definition);
+            var exit = await this.runner.PrepareAsync(resolved, step.Append, token);
+            this._logger?.Log(
+                exit is null or 0 ? LogLevel.Information : LogLevel.Warning,
+                "Preparation finished for {TargetId}, step {StepId}, with code {ExitCode}",
+                ownerId,
+                definition.Id,
+                exit
+            );
             lock (this._gate)
             {
+                if (exit is not (null or 0))
+                {
+                    step.Append(OutputStream.Manager, $"Preparation step '{definition.Name}' exited with code {exit}.");
+                }
+
                 step.Finish(exit is null or 0 ? ProcessState.Completed : ProcessState.Failed, exit);
             }
 
             return exit;
         }
-        catch
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             lock (this._gate)
             {
+                step.Finish(ProcessState.Stopped, null);
+            }
+
+            throw;
+        }
+        catch (Exception exception)
+        {
+            lock (this._gate)
+            {
+                step.Append(OutputStream.Manager, $"Preparation step '{definition.Name}' failed: {exception.Message}");
                 step.Finish(token.IsCancellationRequested ? ProcessState.Stopped : ProcessState.Failed, null);
             }
 
@@ -1058,10 +1164,11 @@ public sealed class RuntimeManager : IAsyncDisposable
 
             var desired = this.catalog.Current.Applications
                 .Where(static entry => entry.TargetId is null && entry.WatchLog && entry.LogWatch is not null)
-                .ToDictionary(Key, entry => entry.LogWatch! with
-                {
-                    Folder = this.catalog.ResolveSourcePath(entry.Id, entry.LogWatch.Folder)!
-                }, Ids);
+                .ToDictionary(
+                    Key,
+                    entry => entry.LogWatch! with { Folder = this.catalog.ResolveSourcePath(entry.Id, entry.LogWatch.Folder)! },
+                    Ids
+                );
             foreach (var (id, existing) in this._logs.ToArray())
             {
                 if (!desired.TryGetValue(id, out var definition) || definition != existing.Definition)
@@ -1076,7 +1183,7 @@ public sealed class RuntimeManager : IAsyncDisposable
             {
                 if (!this._logs.ContainsKey(id))
                 {
-                    this._logs.Add(id, (definition, new(definition, this.settings.RetainedCharacters)));
+                    this._logs.Add(id, (definition, new(definition, this.settings.RetainedCharacters, this._logger)));
                 }
             }
         }
@@ -1154,11 +1261,32 @@ public sealed class RuntimeManager : IAsyncDisposable
             => manager.StartTargetAsync(operation, occurrence, cancellationToken);
     }
 
+    [LoggerMessage(
+        Level = LogLevel.Debug,
+        Message = "Managed target {TargetId}, PID {ProcessId}, changed from {PreviousState} to {State}"
+    )]
+    private static partial void LogStateChanged(
+        ILogger logger,
+        string targetId,
+        int? processId,
+        ProcessState previousState,
+        ProcessState state);
+
     private void Publish(Target target, ProcessState state, int? exit = null, string? failure = null, bool exited = false)
     {
+        var previousState = target.Snapshot.State;
+        if (previousState != state && this._logger is { } logger)
+        {
+            LogStateChanged(logger, target.Snapshot.TargetId, target.Snapshot.ProcessId, previousState, state);
+        }
+
         target.Snapshot = target.Snapshot with
         {
-            State = state, ExitCode = exit, Failure = failure, TransitionSequence = target.Snapshot.TransitionSequence + 1
+            State = state,
+            ExitCode = exit,
+            Failure = failure,
+            TransitionSequence = target.Snapshot.TransitionSequence + 1,
+            ProcessId = exited ? null : target.Snapshot.ProcessId
         };
         var document = this.catalog.Current;
         var definition = target.Definition;
@@ -1212,6 +1340,7 @@ public sealed class RuntimeManager : IAsyncDisposable
             );
         var detailed = target.Snapshot with
         {
+            ProcessId = null,
             Steps = steps.ToArray(),
             OutputMonitoringMode = launch?.EffectiveMonitoring ?? MonitoringMode.None,
             StartupTimeoutSeconds = launch?.EffectiveMonitoring == MonitoringMode.StartupReadiness

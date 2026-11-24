@@ -3,7 +3,7 @@ using ProcessYard.Core.Transitions;
 
 namespace ProcessYard.Core;
 
-public static partial class OutputMarkers
+internal static partial class OutputMarkers
 {
     public static ProcessState? Observe(Launch launch, ProcessState current, OutputStream stream, string line)
     {

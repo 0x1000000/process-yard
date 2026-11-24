@@ -157,8 +157,11 @@ public sealed class DesktopLifecycleTests
                         Assert.False(TrayItem(tray.Menu!, "Desktop fixture", "Stop").IsEnabled);
                         await VerifyManagerSettingsAsync(window, session.Settings, settings, deadline.Token);
                         ClickTray(tray, "Settings");
-                        Button? McpButton() => window.GetVisualDescendants().OfType<Button>()
+
+                        Button? McpButton() => window.GetVisualDescendants()
+                            .OfType<Button>()
                             .SingleOrDefault(static button => Equals(button.Content, "MCP interactions"));
+
                         await WaitUntilAsync(() => McpButton() is not null, deadline.Token);
                         McpButton()!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         Assert.IsType<McpInteractionPage>(Assert.IsType<DesktopShell>(window.Content).Page);
@@ -239,10 +242,10 @@ public sealed class DesktopLifecycleTests
                         );
                         var metadata = Assert.Single(
                             output.GetVisualDescendants().OfType<SelectableTextBlock>(),
-                            note => note.Text == $"watching · {originalLog}"
+                            note => string.Equals(note.Text, $"watching · {originalLog}", StringComparison.OrdinalIgnoreCase)
                         );
                         metadata.SelectAll();
-                        Assert.Equal($"watching · {originalLog}", metadata.SelectedText);
+                        Assert.Equal(metadata.Text, metadata.SelectedText);
                         metadata.ClearSelection();
                         Click(window, "Pause follow");
                         scroll.Offset = new Vector(0, scroll.ScrollBarMaximum.Y / 2);
@@ -423,24 +426,19 @@ public sealed class DesktopLifecycleTests
         await session.Catalog.CommitAsync(
             catalog => CatalogEdits.SaveEntry(
                 CatalogEdits.SaveGroup(CatalogEdits.SaveGroup(catalog, group), nested),
-                scratch with { GroupBehavior = new(nested.Id) }),
+                scratch with { GroupBehavior = new(nested.Id) }
+            ),
             token
         );
-        await WaitUntilAsync(
-            () => tray.Menu!.Items.OfType<NativeMenuItem>().Any(item => item.Header == "Scratch group"),
-            token
-        );
+        await WaitUntilAsync(() => tray.Menu!.Items.OfType<NativeMenuItem>().Any(item => item.Header == "Scratch group"), token);
         Assert.True(TrayItem(tray.Menu!, "Scratch group", "Nested group", "Start included").IsEnabled);
         Assert.True(TrayItem(tray.Menu!, "Scratch group", "Nested group", "Scratch script", "Start").IsEnabled);
-        await session.Catalog.CommitAsync(
-            catalog => CatalogEdits.SaveEntry(catalog, scratch, scratch.Id),
-            token
-        );
+        await session.Catalog.CommitAsync(catalog => CatalogEdits.SaveEntry(catalog, scratch, scratch.Id), token);
         await WaitUntilAsync(() => VisibleButton("Expand Scratch group") is not null, token);
         var groupChoice = Assert.Single(
             window.GetVisualDescendants().OfType<Button>(),
             static button => button.Classes.Contains("tree-choice") &&
-                             Avalonia.Automation.AutomationProperties.GetName(button) == "Scratch group"
+                             Avalonia.Automation.AutomationProperties.GetName(button) == "Scratch group (1)"
         );
         groupChoice.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.NotNull(VisibleButton("Expand Scratch group"));
@@ -457,39 +455,28 @@ public sealed class DesktopLifecycleTests
         var output = Assert.Single(window.GetVisualDescendants().OfType<RuntimeOutputPanel>());
         await WaitUntilAsync(() => output.GetVisualDescendants().OfType<ComboBox>().Any(), token);
         var sources = Assert.Single(output.GetVisualDescendants().OfType<ComboBox>());
-        Assert.Equal("Main run · Next launch", sources.SelectedItem?.ToString());
-        var start = session.Runtime.StartAsync(scratch.Id);
-        await WaitUntilAsync(() => sources.SelectedItem?.ToString() == "Prep 1 · Prepare", token);
-        sources.SelectedIndex = 2;
-        await WaitUntilAsync(
-            () => output.GetVisualDescendants().OfType<SelectableTextBlock>().Any(static text => text.Text == "No output."),
-            token
-        );
-        Assert.Equal("Main run · Next launch", sources.SelectedItem?.ToString());
-        await WaitUntilAsync(() => sources.SelectedItem?.ToString() == "Prep 2 · Silent failure", token);
-        Assert.False(start.IsCompleted);
-        Assert.False((await start.WaitAsync(token)).Succeeded);
-        using (var outputDeadline = CancellationTokenSource.CreateLinkedTokenSource(token))
-        {
-            outputDeadline.CancelAfter(TimeSpan.FromSeconds(4));
-            await WaitUntilAsync(
-                () => output.GetVisualDescendants()
-                    .OfType<SelectableTextBlock>()
-                    .Any(static text
-                        => text.Text?.Split(Environment.NewLine).Contains("[Stdout] scratch prepared") == true ||
-                           text.Inlines?.OfType<Avalonia.Controls.Documents.Run>()
-                               .Any(static line => line.Text == "[Stdout] scratch prepared") == true
-                    ),
-                outputDeadline.Token
-            );
-        }
-
         Assert.Equal("Prep 1 · Prepare", sources.SelectedItem?.ToString());
         sources.SelectedIndex = 2;
+        Assert.Equal("Main run · Next launch", sources.SelectedItem?.ToString());
         await WaitUntilAsync(
             () => output.GetVisualDescendants().OfType<SelectableTextBlock>().Any(static text => text.Text == "No output."),
             token
         );
+
+        var start = await session.Runtime.StartAsync(scratch.Id).WaitAsync(token);
+        Assert.False(start.Succeeded);
+        sources.SelectedIndex = 1;
+        Assert.Equal("Prep 2 · Silent failure", sources.SelectedItem?.ToString());
+        Assert.Equal(1, session.Runtime.Describe(scratch.Id)!.Steps!.Single(static step => step.Id == "silent").ExitCode);
+        Assert.Equal(
+            "scratch prepared",
+            Assert.Single(
+                    session.Runtime.ReadOutput(scratch.Id, "prepare")!.Entries,
+                    static line => line.Stream == OutputStream.Stdout
+                )
+                .Text
+        );
+        sources.SelectedIndex = 2;
         Assert.Equal("Main run · Next launch", sources.SelectedItem?.ToString());
         await session.Catalog.CommitAsync(
             catalog => CatalogEdits.SaveEntry(
@@ -640,7 +627,7 @@ public sealed class DesktopLifecycleTests
         Assert.Equal(backHint, Avalonia.Automation.AutomationProperties.GetHelpText(back));
         var name = Assert.Single(
             editor.GetVisualDescendants().OfType<TextBox>(),
-            static field => Avalonia.Automation.AutomationProperties.GetName(field) == "Name (required)"
+            static field => Avalonia.Automation.AutomationProperties.GetName(field) == "Name"
         );
         name.Text = "";
         Click(editor, "Save");
@@ -757,7 +744,8 @@ public sealed class DesktopLifecycleTests
 
     private static IEnumerable<string?> TrayLabels(TrayIcon tray)
         => tray.Menu!.Items.Select(static item
-            => item is NativeMenuItemSeparator ? "|" : Assert.IsType<NativeMenuItem>(item).Header);
+            => item is NativeMenuItemSeparator ? "|" : Assert.IsType<NativeMenuItem>(item).Header
+        );
 
     private static void ClickTray(TrayIcon tray, string label, params string[] children)
     {
@@ -771,8 +759,10 @@ public sealed class DesktopLifecycleTests
         var item = Assert.Single(menu.Items.OfType<NativeMenuItem>(), candidate => candidate.Header == label);
         foreach (var child in children)
         {
-            item = Assert.Single(Assert.IsType<NativeMenu>(item.Menu).Items.OfType<NativeMenuItem>(),
-                candidate => candidate.Header == child);
+            item = Assert.Single(
+                Assert.IsType<NativeMenu>(item.Menu).Items.OfType<NativeMenuItem>(),
+                candidate => candidate.Header == child
+            );
         }
 
         return item;

@@ -1,8 +1,8 @@
-namespace ProcessYard.Core;
+namespace ProcessYard.App.Output;
 
-public sealed record OutputAnchorLine(string Text, long? Sequence = null);
+internal sealed record OutputAnchorLine(string Text, long? Sequence = null);
 
-public static class OutputAnchor
+internal static class OutputAnchor
 {
     public static int Find(OutputAnchorLine anchor, int previousIndex, IReadOnlyList<OutputAnchorLine> current)
     {

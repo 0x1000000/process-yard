@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
+using Microsoft.Extensions.Logging;
 using ProcessYard.Core;
 using ProcessYard.Core.Runtime;
 using ProcessYard.Windows.Processes;
@@ -11,14 +12,24 @@ namespace ProcessYard.Windows;
 public sealed class WindowsProcessRunner : IProcessRunner
 {
     private const int PowerShellNotFoundExitCode = 1;
+    private const string VersionCommand = "$PSVersionTable.PSVersion.ToString()";
+    private const int ProbeTimeoutSeconds = 5;
+    private const int FileNotFoundError = 2;
+    private const int PathNotFoundError = 3;
+    private const int AccessDeniedError = 5;
+    private const int BadExecutableFormatError = 193;
+    private const int ExecutableMachineMismatchError = 216;
     private const string ConsoleEncodingValue = "console";
     private static readonly TimeSpan GracePeriod = TimeSpan.FromSeconds(3);
     private readonly string? consoleBreakHelper;
     private readonly PowerShellLocator powerShellLocator;
+    private readonly ILogger<WindowsProcessRunner>? _logger;
 
-    public WindowsProcessRunner(string? consoleBreakHelper = null)
-        : this(consoleBreakHelper, PowerShellLocator.Shared)
+    public WindowsProcessRunner(string? consoleBreakHelper = null, ILogger<WindowsProcessRunner>? logger = null)
     {
+        this.consoleBreakHelper = consoleBreakHelper;
+        this._logger = logger;
+        this.powerShellLocator = PowerShellLocator.Create(this.ProbePowerShellAsync, logger);
     }
 
     internal WindowsProcessRunner(string? consoleBreakHelper, PowerShellLocator powerShellLocator)
@@ -32,31 +43,71 @@ public sealed class WindowsProcessRunner : IProcessRunner
         Action<OutputStream, string> output,
         CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        var executable = await this.powerShellLocator.LocateAsync(cancellationToken);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (executable is null)
+        var selection = await this.powerShellLocator.LocateAsync(cancellationToken);
+        while (true)
         {
-            output(OutputStream.Stderr, "PowerShell was not found. Install PowerShell 7 or make pwsh.exe available on PATH, then restart ProcessYard.");
-            return PowerShellNotFoundExitCode;
-        }
-        var script = "$ProgressPreference = 'SilentlyContinue'; " + step.Script;
-        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
-        var start = CreateStartInfo(executable, step.WorkingDirectory, step.Environment);
-        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded })
-        {
-            start.ArgumentList.Add(argument);
-        }
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var diagnostic in selection.Diagnostics)
+            {
+                output(OutputStream.Manager, diagnostic);
+            }
 
-        if (step.Mode == PreparationMode.Detached)
-        {
-            start.RedirectStandardOutput = false;
-            start.RedirectStandardError = false;
-            using var detached = Process.Start(start) ?? throw new InvalidOperationException("PowerShell did not start.");
-            return null;
-        }
+            if (selection.Executable is not { } executable)
+            {
+                output(
+                    OutputStream.Manager,
+                    "No usable PowerShell executable was found. Check the probe diagnostics and retry after fixing the PowerShell installation."
+                );
+                return PowerShellNotFoundExitCode;
+            }
 
-        return await this.RunAsync(start, ShutdownMode.CtrlBreak, static () => { }, output, cancellationToken);
+            var start = CreatePowerShellStartInfo(
+                executable,
+                "$ProgressPreference = 'SilentlyContinue'; " + step.Script,
+                step.WorkingDirectory,
+                step.Environment
+            );
+            try
+            {
+                if (step.Mode == PreparationMode.Detached)
+                {
+                    start.RedirectStandardOutput = false;
+                    start.RedirectStandardError = false;
+                    using var detached = Process.Start(start) ?? throw new InvalidOperationException("PowerShell did not start.");
+                    return null;
+                }
+
+                return await this.RunAsync(
+                    start,
+                    ShutdownMode.CtrlBreak,
+                    static _ => { },
+                    output,
+                    cancellationToken,
+                    errorStream: OutputStream.Manager
+                );
+            }
+            catch (Win32Exception exception) when (selection.Next is { } next &&
+                                                   (exception is ProcessCreationException ||
+                                                    step.Mode == PreparationMode.Detached) &&
+                                                   exception.NativeErrorCode is FileNotFoundError or AccessDeniedError
+                                                       or BadExecutableFormatError or ExecutableMachineMismatchError)
+            {
+                // CreateProcess failed before the script could run. It is safe to try another shell.
+                this._logger?.LogWarning(
+                    "PowerShell launch failed for preparation {StepId}, retrying ({ErrorCode})",
+                    step.Id,
+                    exception.NativeErrorCode
+                );
+                output(OutputStream.Manager, DescribeLaunchFailure(executable, start, step.Mode, exception));
+                cancellationToken.ThrowIfCancellationRequested();
+                selection = await next.Value.WaitAsync(cancellationToken);
+            }
+            catch (Exception exception) when (exception is Win32Exception or IOException or InvalidOperationException
+                                                  or UnauthorizedAccessException)
+            {
+                throw new InvalidOperationException(DescribeLaunchFailure(executable, start, step.Mode, exception), exception);
+            }
+        }
     }
 
     public Task<int> LaunchAsync(Launch launch, Action<OutputStream, string> output, CancellationToken cancellationToken)
@@ -65,6 +116,13 @@ public sealed class WindowsProcessRunner : IProcessRunner
     public Task<int> LaunchAsync(
         Launch launch,
         Action started,
+        Action<OutputStream, string> output,
+        CancellationToken cancellationToken)
+        => this.LaunchWithProcessIdAsync(launch, _ => started(), output, cancellationToken);
+
+    public Task<int> LaunchWithProcessIdAsync(
+        Launch launch,
+        Action<int?> started,
         Action<OutputStream, string> output,
         CancellationToken cancellationToken)
     {
@@ -126,6 +184,89 @@ public sealed class WindowsProcessRunner : IProcessRunner
         );
     }
 
+    internal async Task<(Version? Version, string? Failure)> ProbePowerShellAsync(string executable)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(ProbeTimeoutSeconds));
+        var start = CreatePowerShellStartInfo(executable, VersionCommand, null, null);
+        var outputLines = 0;
+        string? versionOutput = null;
+        string? firstError = null;
+        try
+        {
+            var exitCode = await this.RunAsync(
+                start,
+                ShutdownMode.CtrlBreak,
+                static _ => { },
+                (stream, line) =>
+                {
+                    if (stream == OutputStream.Stdout)
+                    {
+                        outputLines++;
+                        versionOutput = line;
+                    }
+                    else
+                    {
+                        firstError ??= line;
+                    }
+                },
+                timeout.Token,
+                gracefulCancellation: false
+            );
+
+            if (exitCode != 0)
+            {
+                return (null, $"Exited with code {exitCode}. {firstError}".TrimEnd());
+            }
+
+            // Startup diagnostics can accompany a successful probe.
+            return outputLines == 1 && Version.TryParse(versionOutput, out var version)
+                ? (version, null)
+                : (null, $"Unexpected version output. {firstError}".TrimEnd());
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            return (null, $"Timed out after {ProbeTimeoutSeconds} seconds.");
+        }
+        catch (ProcessCreationException exception) when (exception.NativeErrorCode is FileNotFoundError or PathNotFoundError)
+        {
+            return (null, null);
+        }
+        catch (Exception exception) when (exception is Win32Exception or IOException or InvalidOperationException
+                                              or UnauthorizedAccessException or ArgumentException)
+        {
+            return (null, DescribeProcessFailure(exception));
+        }
+    }
+
+    private static string DescribeLaunchFailure(
+        string executable,
+        ProcessStartInfo start,
+        PreparationMode mode,
+        Exception exception)
+    {
+        var directory = string.IsNullOrEmpty(start.WorkingDirectory) ? Environment.CurrentDirectory : start.WorkingDirectory;
+        return $"PowerShell '{executable}' failed in '{directory}' ({mode}): {DescribeProcessFailure(exception)}";
+    }
+
+    private static string DescribeProcessFailure(Exception exception)
+        => exception is Win32Exception native ? $"Windows error {native.NativeErrorCode}: {native.Message}" : exception.Message;
+
+    private static ProcessStartInfo CreatePowerShellStartInfo(
+        string executable,
+        string script,
+        string? directory,
+        IReadOnlyDictionary<string, string>? environment)
+    {
+        var start = CreateStartInfo(executable, directory, environment);
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded })
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        return start;
+    }
+
     private static ProcessStartInfo CreateStartInfo(
         string executable,
         string? directory,
@@ -154,10 +295,12 @@ public sealed class WindowsProcessRunner : IProcessRunner
     private async Task<int> RunAsync(
         ProcessStartInfo start,
         ShutdownMode shutdown,
-        Action started,
+        Action<int?> started,
         Action<OutputStream, string> output,
         CancellationToken cancellationToken,
-        bool batch = false)
+        bool batch = false,
+        OutputStream errorStream = OutputStream.Stderr,
+        bool gracefulCancellation = true)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var job = new ProcessJob();
@@ -192,9 +335,9 @@ public sealed class WindowsProcessRunner : IProcessRunner
         Task stderr = Task.CompletedTask;
         try
         {
-            started();
+            started(process.Id);
             stdout = Task.Run(() => DrainAsync(outputReader, OutputStream.Stdout));
-            stderr = Task.Run(() => DrainAsync(errorReader, OutputStream.Stderr));
+            stderr = Task.Run(() => DrainAsync(errorReader, errorStream));
             await exited.WaitAsync(cancellationToken);
             job.Dispose();
             await Task.WhenAll(stdout, stderr).WaitAsync(cancellationToken);
@@ -202,14 +345,18 @@ public sealed class WindowsProcessRunner : IProcessRunner
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            if (!process.HasExited && shutdown == ShutdownMode.CloseWindow && process.CloseMainWindow())
+            if (gracefulCancellation && !process.HasExited && shutdown == ShutdownMode.CloseWindow && process.CloseMainWindow())
             {
                 if (await Task.WhenAny(exited, Task.Delay(GracePeriod)) != exited)
                 {
+                    this._logger?.LogWarning(
+                        "Graceful window shutdown timed out for PID {ProcessId}, terminating the process tree",
+                        process.Id
+                    );
                     output(OutputStream.Manager, "The window did not close; terminating the owned process tree.");
                 }
             }
-            else if (privateConsole && !process.HasExited)
+            else if (gracefulCancellation && privateConsole && !process.HasExited)
             {
                 using var grace = new CancellationTokenSource(GracePeriod);
                 try
@@ -225,6 +372,12 @@ public sealed class WindowsProcessRunner : IProcessRunner
                 }
                 catch (Exception exception) when (exception is Win32Exception or IOException or OperationCanceledException)
                 {
+                    this._logger?.LogWarning(
+                        "Graceful console shutdown failed for PID {ProcessId}, terminating the process tree ({ErrorType}, {ErrorCode})",
+                        process.Id,
+                        exception.GetType().Name,
+                        exception.HResult
+                    );
                     output(OutputStream.Manager, "Graceful console shutdown failed; terminating the owned process tree.");
                 }
             }

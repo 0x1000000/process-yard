@@ -1,5 +1,6 @@
 using System.IO.Enumeration;
 using System.Threading.Channels;
+using Microsoft.Extensions.Logging;
 
 namespace ProcessYard.Core.Logs;
 
@@ -7,10 +8,12 @@ internal sealed class LogMonitor : IAsyncDisposable
 {
     private readonly LogWatch _definition;
     private readonly int _characterLimit;
+    private readonly ILogger? _logger;
     private readonly CancellationTokenSource _stop = new();
     private readonly Channel<bool> _changes = Channel.CreateBounded<bool>(1);
     private readonly Task _worker;
     private LogFileStamp? _stamp;
+    private int? _lastFailureCode;
 
     private LogObservation _current = new(
         "unavailable",
@@ -22,10 +25,11 @@ internal sealed class LogMonitor : IAsyncDisposable
         false
     );
 
-    internal LogMonitor(LogWatch definition, int characterLimit)
+    internal LogMonitor(LogWatch definition, int characterLimit, ILogger? logger = null)
     {
         this._definition = definition;
         this._characterLimit = characterLimit;
+        this._logger = logger;
         this._worker = Task.Run(this.WatchAsync);
     }
 
@@ -64,7 +68,7 @@ internal sealed class LogMonitor : IAsyncDisposable
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
-                    this.Publish("unavailable", this.Current.Path, new([], false));
+                    this.ReportUnavailable(exception, this.Current.Path);
                 }
 
                 var retry = this.Current.Status == "unavailable" || watcher is null;
@@ -128,7 +132,17 @@ internal sealed class LogMonitor : IAsyncDisposable
         watcher.Created += (_, _) => this._changes.Writer.TryWrite(true);
         watcher.Deleted += (_, _) => this._changes.Writer.TryWrite(true);
         watcher.Renamed += (_, _) => this._changes.Writer.TryWrite(true);
-        watcher.Error += (_, _) => this._changes.Writer.TryWrite(true);
+        watcher.Error += (_, args) =>
+        {
+            var error = args.GetException();
+            this._logger?.LogWarning(
+                "Log watch {WatchId} could not receive file notifications ({ErrorType}, {ErrorCode})",
+                this._definition.Id,
+                error.GetType().Name,
+                error.HResult
+            );
+            this._changes.Writer.TryWrite(true);
+        };
         watcher.EnableRaisingEvents = true;
         return watcher;
     }
@@ -168,12 +182,33 @@ internal sealed class LogMonitor : IAsyncDisposable
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             // An unreadable path may now refer to a replacement file.
-            this.Publish("unavailable", selected.FullName, new([], false));
+            this.ReportUnavailable(exception, selected.FullName);
         }
+    }
+
+    private void ReportUnavailable(Exception error, string? path)
+    {
+        if (this._lastFailureCode != error.HResult)
+        {
+            this._logger?.LogWarning(
+                "Log watch {WatchId} could not refresh ({ErrorType}, {ErrorCode})",
+                this._definition.Id,
+                error.GetType().Name,
+                error.HResult
+            );
+            this._lastFailureCode = error.HResult;
+        }
+
+        this.Publish("unavailable", path, new([], false));
     }
 
     private void Publish(string status, string? path, LogTail tail, bool forceRevision = false)
     {
+        if (status != "unavailable")
+        {
+            this._lastFailureCode = null;
+        }
+
         var previous = this.Current;
         if (!forceRevision && status == previous.Status && path == previous.Path && tail.Truncated == previous.Truncated &&
             tail.Lines.SequenceEqual(previous.Lines))

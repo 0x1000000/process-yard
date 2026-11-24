@@ -22,7 +22,11 @@ public sealed class ShutdownPipeTests
         Assert.Null(duplicate);
 
         using var client = new NamedPipeClientStream(
-            ".", name, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification
+            ".",
+            name,
+            PipeDirection.InOut,
+            PipeOptions.Asynchronous,
+            TokenImpersonationLevel.Identification
         );
         await client.ConnectAsync(timeout.Token);
         await client.WriteAsync(new byte[] { ShutdownRequest }, timeout.Token);

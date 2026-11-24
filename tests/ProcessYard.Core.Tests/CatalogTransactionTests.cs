@@ -13,9 +13,12 @@ public sealed class CatalogTransactionTests
         try
         {
             const string referencePath = "../billing/process-yard.json";
-            await File.WriteAllTextAsync(path, $$"""
-                {"groups":[],"applications":[],"groupReferences":[{"path":"{{referencePath}}"}]}
-                """);
+            await File.WriteAllTextAsync(
+                path,
+                $$"""
+                  {"groups":[],"applications":[],"groupReferences":[{"path":"{{referencePath}}"}]}
+                  """
+            );
             var store = await CatalogStore.OpenAsync(path);
             await store.CommitAsync(catalog => CatalogEdits.SaveGroup(catalog, new("local", "Local", null, [])));
 
@@ -41,8 +44,9 @@ public sealed class CatalogTransactionTests
             var store = await CatalogStore.OpenAsync(path);
             await using (var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                var failure = await Record.ExceptionAsync(() =>
-                    store.CommitAsync(catalog => CatalogEdits.SaveGroup(catalog, new("local", "Local", null, []))));
+                var failure = await Record.ExceptionAsync(()
+                    => store.CommitAsync(catalog => CatalogEdits.SaveGroup(catalog, new("local", "Local", null, [])))
+                );
                 Assert.True(failure is IOException or UnauthorizedAccessException, failure?.ToString());
             }
 

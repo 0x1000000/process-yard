@@ -50,7 +50,11 @@ internal static class RuntimeRoutes
                         out var after
                     ))
                 {
-                    await Error($"Limit must be between {OutputReadLimits.MinLines} and {OutputReadLimits.MaxStepLines} and after must be nonnegative.", StatusCodes.Status400BadRequest).ExecuteAsync(context);
+                    await Error(
+                            $"Limit must be between {OutputReadLimits.MinLines} and {OutputReadLimits.MaxStepLines} and after must be nonnegative.",
+                            StatusCodes.Status400BadRequest
+                        )
+                        .ExecuteAsync(context);
                     return;
                 }
 
@@ -76,7 +80,11 @@ internal static class RuntimeRoutes
                     out _
                 ))
             {
-                return Error($"maxLines must be between {OutputReadLimits.MinLines} and {OutputReadLimits.MaxLogLines}.", StatusCodes.Status400BadRequest).ExecuteAsync(context);
+                return Error(
+                        $"maxLines must be between {OutputReadLimits.MinLines} and {OutputReadLimits.MaxLogLines}.",
+                        StatusCodes.Status400BadRequest
+                    )
+                    .ExecuteAsync(context);
             }
 
             TryReadNumber(

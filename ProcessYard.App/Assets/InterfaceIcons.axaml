@@ -142,6 +142,7 @@
             </ControlTemplate>
         </Setter>
     </ControlTheme>
+    <StreamGeometry x:Key="FolderExclusionMark">M9 13.5H15</StreamGeometry>
     <ControlTheme x:Key="FolderIcon" TargetType="ContentControl">
         <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
         <Setter Property="Template">
@@ -154,6 +155,8 @@
                         <Path
                             Data="M3 9.312C3 4.93757 3.93757 4 8.312 4H9.92963C10.5983 4 11.2228 4.3342 11.5937 4.8906L12.4063 6.1094C12.7772 6.6658 13.4017 7 14.0704 7C15.9647 7 17.8145 7 19.1258 7C20.1807 7 21.0128 7.82095 21.0029 8.8758C21.0013 9.05376 21 9.20638 21 9.312V14.688C21 19.0624 20.0624 20 15.688 20H8.312C3.93757 20 3 19.0624 3 14.688V9.312Z"
                             Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                        <Path Data="{TemplateBinding Content}" Stroke="{TemplateBinding Foreground}"
+                              StrokeThickness="2" StrokeLineCap="Round" />
                     </Canvas>
                 </Viewbox>
             </ControlTemplate>
@@ -161,6 +164,13 @@
     </ControlTheme>
     <ControlTheme x:Key="LinkedFolderIcon" TargetType="ContentControl" BasedOn="{StaticResource FolderIcon}">
         <Setter Property="Foreground" Value="Black" />
+    </ControlTheme>
+    <ControlTheme x:Key="ExcludedFolderIcon" TargetType="ContentControl" BasedOn="{StaticResource FolderIcon}">
+        <Setter Property="Content" Value="{StaticResource FolderExclusionMark}" />
+    </ControlTheme>
+    <ControlTheme x:Key="ExcludedLinkedFolderIcon" TargetType="ContentControl"
+                  BasedOn="{StaticResource LinkedFolderIcon}">
+        <Setter Property="Content" Value="{StaticResource FolderExclusionMark}" />
     </ControlTheme>
     <ControlTheme x:Key="LinkIcon" TargetType="ContentControl">
         <Setter Property="Template">
@@ -229,6 +239,26 @@
                             Data="M10 19L10 5C10 3.89543 9.10457 3 8 3L7 3C5.89543 3 5 3.89543 5 5L5 19C5 20.1046 5.89543 21 7 21L8 21C9.10457 21 10 20.1046 10 19Z"
                             Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round"
                             StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="NotRunIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardMuted}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path
+                            Data="M3 6V9 M3 12V15 M3 18V19L5 18 M8 16L10 14.5 M13 12.5L14 12L12.5 11 M9.5 9L7 7.5 M4.5 6L3 5"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="1.8" StrokeLineCap="Round"
+                            StrokeJoin="Round" />
+                        <Path
+                            Data="M16.5 11C16.5 9.6 17.6 8.5 19 8.5C20.4 8.5 21.5 9.6 21.5 11C21.5 12.2 20.8 12.7 20 13.2C19.3 13.7 19 14.2 19 15"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="1.8" StrokeLineCap="Round" />
+                        <Ellipse Canvas.Left="18" Canvas.Top="17" Width="2" Height="2"
+                                 Fill="{TemplateBinding Foreground}" />
                     </Canvas>
                 </Viewbox>
             </ControlTemplate>
@@ -455,14 +485,18 @@
             <ControlTemplate>
                 <Viewbox Width="18" Height="18" IsHitTestVisible="False">
                     <Canvas Width="24" Height="24">
-                        <Path Data="M17.8284 6.82843C18.4065 7.40649 18.6955 7.69552 18.8478 8.06306C19 8.4306 19 8.83935 19 9.65685L19 17C19 18.8856 19 19.8284 18.4142 20.4142C17.8284 21 16.8856 21 15 21H9C7.11438 21 6.17157 21 5.58579 20.4142C5 19.8284 5 18.8856 5 17L5 7C5 5.11438 5 4.17157 5.58579 3.58579C6.17157 3 7.11438 3 9 3H12.3431C13.1606 3 13.5694 3 13.9369 3.15224C14.3045 3.30448 14.5935 3.59351 15.1716 4.17157L17.8284 6.82843Z"
-                              Fill="{TemplateBinding Foreground}" Opacity="0.18" />
-                        <Path Data="M17.8284 6.82843C18.4065 7.40649 18.6955 7.69552 18.8478 8.06306C19 8.4306 19 8.83935 19 9.65685L19 17C19 18.8856 19 19.8284 18.4142 20.4142C17.8284 21 16.8856 21 15 21H9C7.11438 21 6.17157 21 5.58579 20.4142C5 19.8284 5 18.8856 5 17L5 7C5 5.11438 5 4.17157 5.58579 3.58579C6.17157 3 7.11438 3 9 3H12.3431C13.1606 3 13.5694 3 13.9369 3.15224C14.3045 3.30448 14.5935 3.59351 15.1716 4.17157L17.8284 6.82843Z"
-                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeJoin="Round" />
+                        <Path
+                            Data="M17.8284 6.82843C18.4065 7.40649 18.6955 7.69552 18.8478 8.06306C19 8.4306 19 8.83935 19 9.65685L19 17C19 18.8856 19 19.8284 18.4142 20.4142C17.8284 21 16.8856 21 15 21H9C7.11438 21 6.17157 21 5.58579 20.4142C5 19.8284 5 18.8856 5 17L5 7C5 5.11438 5 4.17157 5.58579 3.58579C6.17157 3 7.11438 3 9 3H12.3431C13.1606 3 13.5694 3 13.9369 3.15224C14.3045 3.30448 14.5935 3.59351 15.1716 4.17157L17.8284 6.82843Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M17.8284 6.82843C18.4065 7.40649 18.6955 7.69552 18.8478 8.06306C19 8.4306 19 8.83935 19 9.65685L19 17C19 18.8856 19 19.8284 18.4142 20.4142C17.8284 21 16.8856 21 15 21H9C7.11438 21 6.17157 21 5.58579 20.4142C5 19.8284 5 18.8856 5 17L5 7C5 5.11438 5 4.17157 5.58579 3.58579C6.17157 3 7.11438 3 9 3H12.3431C13.1606 3 13.5694 3 13.9369 3.15224C14.3045 3.30448 14.5935 3.59351 15.1716 4.17157L17.8284 6.82843Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeJoin="Round" />
                         <Path Data="M12 11L12 16"
-                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round"
+                              StrokeJoin="Round" />
                         <Path Data="M14.5 13.5L9.5 13.5"
-                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round"
+                              StrokeJoin="Round" />
                     </Canvas>
                 </Viewbox>
             </ControlTemplate>
@@ -474,14 +508,18 @@
             <ControlTemplate>
                 <Viewbox Width="18" Height="18" IsHitTestVisible="False">
                     <Canvas Width="24" Height="24">
-                        <Path Data="M17.8284 6.82843C18.4065 7.40649 18.6955 7.69552 18.8478 8.06306C19 8.4306 19 8.83935 19 9.65685L19 17C19 18.8856 19 19.8284 18.4142 20.4142C17.8284 21 16.8856 21 15 21H9C7.11438 21 6.17157 21 5.58579 20.4142C5 19.8284 5 18.8856 5 17L5 7C5 5.11438 5 4.17157 5.58579 3.58579C6.17157 3 7.11438 3 9 3H12.3431C13.1606 3 13.5694 3 13.9369 3.15224C14.3045 3.30448 14.5935 3.59351 15.1716 4.17157L17.8284 6.82843Z"
-                              Fill="{TemplateBinding Foreground}" Opacity="0.18" />
-                        <Path Data="M17.8284 6.82843C18.4065 7.40649 18.6955 7.69552 18.8478 8.06306C19 8.4306 19 8.83935 19 9.65685L19 17C19 18.8856 19 19.8284 18.4142 20.4142C17.8284 21 16.8856 21 15 21H9C7.11438 21 6.17157 21 5.58579 20.4142C5 19.8284 5 18.8856 5 17L5 7C5 5.11438 5 4.17157 5.58579 3.58579C6.17157 3 7.11438 3 9 3H12.3431C13.1606 3 13.5694 3 13.9369 3.15224C14.3045 3.30448 14.5935 3.59351 15.1716 4.17157L17.8284 6.82843Z"
-                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeJoin="Round" />
+                        <Path
+                            Data="M17.8284 6.82843C18.4065 7.40649 18.6955 7.69552 18.8478 8.06306C19 8.4306 19 8.83935 19 9.65685L19 17C19 18.8856 19 19.8284 18.4142 20.4142C17.8284 21 16.8856 21 15 21H9C7.11438 21 6.17157 21 5.58579 20.4142C5 19.8284 5 18.8856 5 17L5 7C5 5.11438 5 4.17157 5.58579 3.58579C6.17157 3 7.11438 3 9 3H12.3431C13.1606 3 13.5694 3 13.9369 3.15224C14.3045 3.30448 14.5935 3.59351 15.1716 4.17157L17.8284 6.82843Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M17.8284 6.82843C18.4065 7.40649 18.6955 7.69552 18.8478 8.06306C19 8.4306 19 8.83935 19 9.65685L19 17C19 18.8856 19 19.8284 18.4142 20.4142C17.8284 21 16.8856 21 15 21H9C7.11438 21 6.17157 21 5.58579 20.4142C5 19.8284 5 18.8856 5 17L5 7C5 5.11438 5 4.17157 5.58579 3.58579C6.17157 3 7.11438 3 9 3H12.3431C13.1606 3 13.5694 3 13.9369 3.15224C14.3045 3.30448 14.5935 3.59351 15.1716 4.17157L17.8284 6.82843Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeJoin="Round" />
                         <Path Data="M12 16L12 11"
-                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round"
+                              StrokeJoin="Round" />
                         <Path Data="M9.5 14L11.5 16V16C11.7761 16.2761 12.2239 16.2761 12.5 16V16L14.5 14"
-                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round"
+                              StrokeJoin="Round" />
                     </Canvas>
                 </Viewbox>
             </ControlTemplate>
@@ -493,10 +531,12 @@
             <ControlTemplate>
                 <Viewbox Width="18" Height="18" IsHitTestVisible="False">
                     <Canvas Width="24" Height="24">
-                        <Path Data="M8.312 4C3.93757 4 3 4.93757 3 9.312V14.688C3 18.4835 3.70583 19.6916 6.75 19.9449V16.312C6.75 15.2127 6.80858 14.3122 6.9708 13.5823C7.13365 12.8495 7.40426 12.2734 7.83881 11.8388C8.27336 11.4043 8.84952 11.1337 9.5823 10.9708C10.3122 10.8086 11.2127 10.75 12.312 10.75H21V9.312C21 9.20638 21.0013 9.05376 21.0029 8.8758C21.0128 7.82095 20.1807 7 19.1258 7H14.0704C13.4017 7 12.7772 6.6658 12.4063 6.1094L11.5937 4.8906C11.2228 4.3342 10.5983 4 9.92963 4H8.312Z"
-                              Fill="{TemplateBinding Foreground}" Opacity="0.18" />
-                        <Path Data="M3 9.312C3 4.93757 3.93757 4 8.312 4H9.92963C10.5983 4 11.2228 4.3342 11.5937 4.8906L12.4063 6.1094C12.7772 6.6658 13.4017 7 14.0704 7C15.9647 7 17.8145 7 19.1258 7C20.1807 7 21.0128 7.82095 21.0029 8.8758C21.0013 9.05376 21 9.20638 21 9.312V14.688C21 19.0624 20.0624 20 15.688 20H8.312C3.93757 20 3 19.0624 3 14.688V9.312Z"
-                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeJoin="Round" />
+                        <Path
+                            Data="M8.312 4C3.93757 4 3 4.93757 3 9.312V14.688C3 18.4835 3.70583 19.6916 6.75 19.9449V16.312C6.75 15.2127 6.80858 14.3122 6.9708 13.5823C7.13365 12.8495 7.40426 12.2734 7.83881 11.8388C8.27336 11.4043 8.84952 11.1337 9.5823 10.9708C10.3122 10.8086 11.2127 10.75 12.312 10.75H21V9.312C21 9.20638 21.0013 9.05376 21.0029 8.8758C21.0128 7.82095 20.1807 7 19.1258 7H14.0704C13.4017 7 12.7772 6.6658 12.4063 6.1094L11.5937 4.8906C11.2228 4.3342 10.5983 4 9.92963 4H8.312Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M3 9.312C3 4.93757 3.93757 4 8.312 4H9.92963C10.5983 4 11.2228 4.3342 11.5937 4.8906L12.4063 6.1094C12.7772 6.6658 13.4017 7 14.0704 7C15.9647 7 17.8145 7 19.1258 7C20.1807 7 21.0128 7.82095 21.0029 8.8758C21.0013 9.05376 21 9.20638 21 9.312V14.688C21 19.0624 20.0624 20 15.688 20H8.312C3.93757 20 3 19.0624 3 14.688V9.312Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeJoin="Round" />
                         <Path Data="M21 11H17.688H12.312C7.93757 11 7 11.9376 7 16.312V19.5"
                               Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round" />
                     </Canvas>

@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using ProcessYard.App.Hosting;
 using ProcessYard.Automation;
 using ProcessYard.Core;
 using ProcessYard.Core.Preferences;
@@ -64,15 +66,31 @@ public sealed class RuntimeHttpTests
                 DefinitionPath: definitionPath
             );
             await ManagerSettingsStore.SaveAsync(ManagerSession.SettingsPath(directory.FullName), settings);
-            await using var session = await ManagerSession.OpenAsync(directory.FullName, new WindowsProcessRunner());
+            using var logging = new DesktopLogging(directory.FullName);
+            logging.Apply(new(Enabled: true, MinimumLevel: LogLevel.Debug));
+            await using var session = await ManagerSession.OpenAsync(
+                directory.FullName,
+                new WindowsProcessRunner(),
+                definitionPath,
+                [],
+                logging.Factory
+            );
             Assert.Equal(settings, session.Settings);
             var runtime = session.Runtime;
             var shutdownRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            await using var host = await AutomationHost.StartAsync(session.Catalog, session.Settings, runtime, RequestShutdown);
+            await using var host = await AutomationHost.StartAsync(
+                session.Catalog,
+                session.Settings,
+                runtime,
+                RequestShutdown,
+                logging: logging.Factory
+            );
             using var client = new HttpClient { BaseAddress = new(settings.Binding), Timeout = TimeSpan.FromSeconds(20) };
 
             const string targetPath = "/api/v1/managed-apps/app";
             const string aliasPath = "/api/v1/managed-apps/alias";
+            const string syntheticHeader = "synthetic-denied-header";
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", syntheticHeader);
             using var denied = await client.PostAsync($"{aliasPath}/start", null);
             Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
             Assert.Equal(ProcessState.Stopped, runtime.Get("app")?.State);
@@ -302,6 +320,96 @@ public sealed class RuntimeHttpTests
             await shutdownRequested.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
             Assert.True(finalProcess.HasExited);
+            const string unknownTool = "synthetic-secret-tool-name";
+            using var rejected = await CallMcpAsync(
+                """
+                {"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"synthetic-secret-tool-name","arguments":{}}}
+                """,
+                expectedError: true
+            );
+            Assert.Equal(JsonValueKind.String, rejected.RootElement.ValueKind);
+
+            using var unexpected = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+            {
+                Content = new StringContent(
+                    """
+                    {"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"start_managed_app","arguments":{"id":"app"}}}
+                    """,
+                    System.Text.Encoding.UTF8,
+                    "application/json"
+                )
+            };
+            unexpected.Headers.Accept.ParseAdd("application/json, text/event-stream");
+            using var unexpectedResponse = await client.SendAsync(unexpected);
+            Assert.Equal(HttpStatusCode.OK, unexpectedResponse.StatusCode);
+            logging.Apply(null);
+            var logFile = Assert.Single(Directory.GetFiles(logging.DirectoryPath));
+            var logLines = await File.ReadAllLinesAsync(logFile);
+            Assert.Contains(
+                logLines,
+                static line => System.Text.RegularExpressions.Regex.IsMatch(
+                    line,
+                    @"\[INF\] ProcessYard\.Core\.Runtime\.RuntimeManager Managed process launched for app with state AwaitingStartupKeyword, PID [0-9]+, after [0-9.,]+ ms$"
+                )
+            );
+            Assert.Contains(
+                logLines,
+                static line => System.Text.RegularExpressions.Regex.IsMatch(
+                    line,
+                    @"\[INF\] ProcessYard\.Core\.Runtime\.RuntimeManager Process readiness confirmed for app, PID [0-9]+, after [0-9.,]+ ms$"
+                )
+            );
+            Assert.Contains(
+                logLines,
+                static line => System.Text.RegularExpressions.Regex.IsMatch(
+                    line,
+                    @"\[WRN\] ProcessYard\.Automation\.AutomationHost Automation request completed with status 401 in [0-9.,]+ ms$"
+                )
+            );
+            Assert.Contains(
+                logLines,
+                static line => System.Text.RegularExpressions.Regex.IsMatch(
+                    line,
+                    @"\[INF\] ProcessYard\.Core\.Runtime\.RuntimeManager Execution stopped for app, PID [0-9]+, after [0-9.,]+ ms$"
+                )
+            );
+            Assert.Single(
+                logLines,
+                static line => System.Text.RegularExpressions.Regex.IsMatch(
+                    line,
+                    @"\[WRN\] ProcessYard\.Automation\.AutomationHost MCP tool unknown completed with success false in [0-9.,]+ ms$"
+                )
+            );
+            Assert.Single(
+                logLines,
+                static line => System.Text.RegularExpressions.Regex.IsMatch(
+                    line,
+                    @"\[INF\] ProcessYard\.Automation\.AutomationHost MCP tool shutdown completed with success true in [0-9.,]+ ms$"
+                )
+            );
+            Assert.Single(
+                logLines,
+                static line => System.Text.RegularExpressions.Regex.IsMatch(
+                    line,
+                    @"\[ERR\] ProcessYard\.Automation\.AutomationHost MCP tool start_managed_app failed unexpectedly \(ObjectDisposedException, -?[0-9]+\)$"
+                )
+            );
+            Assert.DoesNotContain(logLines, static line => line.Contains("Automation request failed", StringComparison.Ordinal));
+            Assert.Single(
+                logLines,
+                line => line.EndsWith(
+                    $"Managed target app, PID {finalPid}, changed from \"AwaitingStartupKeyword\" to \"Running\"",
+                    StringComparison.Ordinal
+                )
+            );
+            Assert.DoesNotContain(
+                logLines,
+                line => line.Contains(settings.Token!, StringComparison.Ordinal) ||
+                        line.Contains(syntheticHeader, StringComparison.Ordinal) ||
+                        line.Contains(unknownTool, StringComparison.Ordinal) ||
+                        line.Contains(preparation.Script, StringComparison.Ordinal) ||
+                        line.Contains(finalLine, StringComparison.Ordinal)
+            );
 
             void RequestShutdown()
             {
@@ -316,7 +424,7 @@ public sealed class RuntimeHttpTests
                 }
             }
 
-            async Task<JsonDocument> CallMcpAsync(string body)
+            async Task<JsonDocument> CallMcpAsync(string body, bool expectedError = false)
             {
                 using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
                 {
@@ -333,7 +441,14 @@ public sealed class RuntimeHttpTests
 
                 using var envelope = JsonDocument.Parse(text);
                 var result = envelope.RootElement.GetProperty("result");
-                return JsonDocument.Parse(result.GetProperty("content")[0].GetProperty("text").GetString()!);
+                var content = result.GetProperty("content")[0].GetProperty("text").GetString()!;
+                if (expectedError)
+                {
+                    Assert.True(result.GetProperty("isError").GetBoolean());
+                    return JsonDocument.Parse(result.GetProperty("content")[0].GetProperty("text").GetRawText());
+                }
+
+                return JsonDocument.Parse(content);
             }
         }
         finally

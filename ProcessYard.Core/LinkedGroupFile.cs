@@ -3,7 +3,13 @@ using ProcessYard.Core.Validation;
 
 namespace ProcessYard.Core;
 
-public sealed record LinkedGroupFile(Guid RegistrationId, string Path, string? Namespace, string? RootId, bool Permanent, string? Error);
+public sealed record LinkedGroupFile(
+    Guid RegistrationId,
+    string Path,
+    string? Namespace,
+    string? RootId,
+    bool Permanent,
+    string? Error);
 
 internal sealed record LinkedCatalog(
     CatalogDocumentStore Store,
@@ -16,9 +22,14 @@ internal sealed record LinkedCatalog(
 {
     internal Guid RegistrationId { get; init; } = Guid.NewGuid();
 
-    internal LinkedGroupFile Status => new(this.RegistrationId, this.Store.Path, this.Document?.Namespace,
+    internal LinkedGroupFile Status => new(
+        this.RegistrationId,
+        this.Store.Path,
+        this.Document?.Namespace,
         this.Projection?.Groups.Single(static group => group.GroupBehavior?.GroupId is null).Id,
-        this.Permanent, this.Error);
+        this.Permanent,
+        this.Error
+    );
 
     internal static Catalog Project(CatalogDocument document)
     {
@@ -47,17 +58,24 @@ internal sealed record LinkedCatalog(
     internal static Catalog Map(Catalog catalog, Func<string, string> map)
     {
         return new(
-            catalog.Groups.Select(group => CatalogGroupIdentity.Preserve(group, group with
-            {
-                Id = map(group.Id),
-                GroupBehavior = PlacementOf(group.GroupBehavior)
-            })).ToImmutableArray(),
-            catalog.Applications.Select(entry => CatalogEntryIdentity.Preserve(entry, entry with
-            {
-                Id = map(entry.Id),
-                TargetId = entry.TargetId is { } target ? map(target) : null,
-                GroupBehavior = PlacementOf(entry.GroupBehavior)
-            })).ToImmutableArray());
+            catalog.Groups.Select(group => CatalogGroupIdentity.Preserve(
+                        group,
+                        group with { Id = map(group.Id), GroupBehavior = PlacementOf(group.GroupBehavior) }
+                    )
+                )
+                .ToImmutableArray(),
+            catalog.Applications.Select(entry => CatalogEntryIdentity.Preserve(
+                        entry,
+                        entry with
+                        {
+                            Id = map(entry.Id),
+                            TargetId = entry.TargetId is { } target ? map(target) : null,
+                            GroupBehavior = PlacementOf(entry.GroupBehavior)
+                        }
+                    )
+                )
+                .ToImmutableArray()
+        );
 
         Placement? PlacementOf(Placement? placement) => placement?.GroupId is { } parent
             ? placement with { GroupId = map(parent) }

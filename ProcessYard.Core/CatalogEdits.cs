@@ -63,8 +63,7 @@ public static class CatalogEdits
         }
 
         bool IsInside(Entry entry) => entry.GroupBehavior?.GroupId is { } groupId && removedGroups.Contains(groupId);
-        var removedTargets = catalog.Applications
-            .Where(entry => entry.TargetId is null && IsInside(entry))
+        var removedTargets = catalog.Applications.Where(entry => entry.TargetId is null && IsInside(entry))
             .Select(static entry => entry.Id)
             .ToHashSet(Ids);
 
@@ -72,7 +71,9 @@ public static class CatalogEdits
         {
             Groups = catalog.Groups.RemoveAll(group => removedGroups.Contains(group.Id)),
             Applications = catalog.Applications.RemoveAll(entry => IsInside(entry) ||
-                entry.TargetId is { } targetId && removedTargets.Contains(targetId))
+                                                                   entry.TargetId is { } targetId &&
+                                                                   removedTargets.Contains(targetId)
+            )
         };
     }
 

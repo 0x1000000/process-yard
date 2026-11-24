@@ -1,5 +1,5 @@
 using System.ComponentModel;
-using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
@@ -18,16 +18,16 @@ internal sealed class ShutdownPipe : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _listener;
 
-    private ShutdownPipe(NamedPipeServerStream pipe, bool elevated, Action shutdown)
+    private ShutdownPipe(NamedPipeServerStream pipe, bool elevated, Action shutdown, ILogger? logger)
     {
-        this._listener = ListenAsync(pipe, elevated, shutdown, this._stop.Token);
+        this._listener = ListenAsync(pipe, elevated, shutdown, this._stop.Token, logger);
     }
 
     internal static string GetName(int processId) => PipeNamePrefix + processId.ToString(
         System.Globalization.CultureInfo.InvariantCulture
     );
 
-    internal static ShutdownPipe? TryStart(string name, Action shutdown)
+    internal static ShutdownPipe? TryStart(string name, Action shutdown, ILogger? logger = null)
     {
         try
         {
@@ -35,20 +35,29 @@ internal sealed class ShutdownPipe : IDisposable
             var user = identity.User ?? throw new InvalidOperationException("The process has no Windows user SID.");
             var elevated = IsElevated(identity);
             var security = new PipeSecurity();
-            security.AddAccessRule(new PipeAccessRule(
-                new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
-                PipeAccessRights.FullControl,
-                AccessControlType.Deny
-            ));
+            security.AddAccessRule(
+                new PipeAccessRule(
+                    new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
+                    PipeAccessRights.FullControl,
+                    AccessControlType.Deny
+                )
+            );
             security.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl, AccessControlType.Allow));
             var pipe = NamedPipeServerStreamAcl.Create(
-                name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security
+                name,
+                PipeDirection.InOut,
+                1,
+                PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous,
+                0,
+                0,
+                security
             );
-            return new ShutdownPipe(pipe, elevated, shutdown);
+            return new ShutdownPipe(pipe, elevated, shutdown, logger);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception)
         {
-            Trace.TraceWarning("ProcessYard shutdown pipe could not start: {0}", error.Message);
+            logger?.LogError("Shutdown pipe could not start ({ErrorType}, {ErrorCode})", error.GetType().Name, error.HResult);
             return null;
         }
     }
@@ -61,7 +70,11 @@ internal sealed class ShutdownPipe : IDisposable
     }
 
     private static async Task ListenAsync(
-        NamedPipeServerStream pipe, bool elevated, Action shutdown, CancellationToken cancellationToken)
+        NamedPipeServerStream pipe,
+        bool elevated,
+        Action shutdown,
+        CancellationToken cancellationToken,
+        ILogger? logger)
     {
         using (pipe)
         {
@@ -78,6 +91,7 @@ internal sealed class ShutdownPipe : IDisposable
                         if (await pipe.ReadAsync(request, timeout.Token).ConfigureAwait(false) == 1 &&
                             request[0] == ShutdownRequest && IsMatchingClient(pipe, elevated))
                         {
+                            logger?.LogDebug("Shutdown pipe accepted a request");
                             shutdown();
                         }
                     }
@@ -87,7 +101,11 @@ internal sealed class ShutdownPipe : IDisposable
                     }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception)
                     {
-                        Trace.TraceWarning("ProcessYard shutdown pipe rejected a request: {0}", error.Message);
+                        logger?.LogWarning(
+                            "Shutdown pipe could not handle a request ({ErrorType}, {ErrorCode})",
+                            error.GetType().Name,
+                            error.HResult
+                        );
                     }
                     finally
                     {
@@ -101,7 +119,11 @@ internal sealed class ShutdownPipe : IDisposable
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                Trace.TraceWarning("ProcessYard shutdown pipe stopped: {0}", error.Message);
+                logger?.LogError(
+                    "Shutdown pipe stopped unexpectedly ({ErrorType}, {ErrorCode})",
+                    error.GetType().Name,
+                    error.HResult
+                );
             }
         }
     }
@@ -110,17 +132,17 @@ internal sealed class ShutdownPipe : IDisposable
     {
         var matches = false;
         pipe.RunAsClient(() =>
-        {
-            using var identity = WindowsIdentity.GetCurrent(ifImpersonating: true);
-            matches = identity is not null && IsElevated(identity) == elevated;
-        });
+            {
+                using var identity = WindowsIdentity.GetCurrent(ifImpersonating: true);
+                matches = identity is not null && IsElevated(identity) == elevated;
+            }
+        );
         return matches;
     }
 
     private static bool IsElevated(WindowsIdentity identity)
     {
-        if (!GetTokenInformation(identity.AccessToken, TokenElevationInformationClass,
-                out var elevated, sizeof(int), out _))
+        if (!GetTokenInformation(identity.AccessToken, TokenElevationInformationClass, out var elevated, sizeof(int), out _))
         {
             throw new Win32Exception(Marshal.GetLastWin32Error());
         }
@@ -131,5 +153,9 @@ internal sealed class ShutdownPipe : IDisposable
     [DllImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetTokenInformation(
-        SafeAccessTokenHandle token, int informationClass, out int information, int length, out int returnLength);
+        SafeAccessTokenHandle token,
+        int informationClass,
+        out int information,
+        int length,
+        out int returnLength);
 }

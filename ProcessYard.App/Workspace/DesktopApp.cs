@@ -8,6 +8,7 @@ using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
+using Microsoft.Extensions.Logging;
 using ProcessYard.App.Hosting;
 using ProcessYard.App.Settings;
 using ProcessYard.Core;
@@ -16,9 +17,15 @@ using ProcessYard.Windows.Startup;
 
 namespace ProcessYard.App.Workspace;
 
-internal sealed partial class DesktopApp(ManagerOwner? owner, string settingsPath, string? startupError, string defaultCatalogPath
+internal sealed partial class DesktopApp(
+    ManagerOwner? owner,
+    string settingsPath,
+    string? startupError,
+    string defaultCatalogPath,
+    DesktopLogging? logging = null
 #if DEBUG
-    , bool showDebugWorkspace = false
+    ,
+    bool showDebugWorkspace = false
 #endif
 ) : Application
 {
@@ -27,9 +34,14 @@ internal sealed partial class DesktopApp(ManagerOwner? owner, string settingsPat
 
     public static ThemeVariant WarmLight { get; } = new(DesktopThemeNames.WarmLight, ThemeVariant.Light);
 
-    private static readonly string[] ThemeChoices = [DesktopThemeNames.System, DesktopThemeNames.Light, DesktopThemeNames.WarmLight, DesktopThemeNames.Dark];
+    private static readonly string[] ThemeChoices =
+        [DesktopThemeNames.System, DesktopThemeNames.Light, DesktopThemeNames.WarmLight, DesktopThemeNames.Dark];
 
-    private readonly string _preferencesPath = Path.Combine(Path.GetDirectoryName(settingsPath)!, ProfileFileNames.DesktopPreferences);
+    private readonly string _preferencesPath = Path.Combine(
+        Path.GetDirectoryName(settingsPath)!,
+        DesktopPreferences.FileName
+    );
+
     private DesktopPreferences _preferences = new();
     private Action? _requestShutdown;
     private DesktopShell? _shell;
@@ -41,7 +53,7 @@ internal sealed partial class DesktopApp(ManagerOwner? owner, string settingsPat
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
-        this._preferences = DesktopPreferences.Load(this._preferencesPath);
+        this._preferences = DesktopPreferences.Load(this._preferencesPath, logging?.Factory.CreateLogger<DesktopApp>());
         this.ApplyTheme();
     }
 
@@ -233,10 +245,16 @@ internal sealed partial class DesktopApp(ManagerOwner? owner, string settingsPat
                 string? loadError = null;
                 try
                 {
-                    current = await ManagerSettingsStore.OpenAsync(settingsPath);
+                    current = await ManagerSettingsStore.OpenAsync(settingsPath, logging?.Factory);
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
                 {
+                    logging?.Factory.CreateLogger<DesktopApp>()
+                        .LogError(
+                            "Settings page could not load profile settings ({ErrorType}, {ErrorCode})",
+                            exception.GetType().Name,
+                            exception.HResult
+                        );
                     loadError = exception.Message;
                 }
 
@@ -269,8 +287,9 @@ internal sealed partial class DesktopApp(ManagerOwner? owner, string settingsPat
                     Content = "Show lifecycle notifications", IsChecked = this._preferences.Notifications
                 };
                 notificationsField.IsCheckedChanged += (_, _) => SetNotifications(notificationsField.IsChecked == true);
-                appearanceFields.Children.Add(FieldLabel.WithHelp(notificationsField,
-                    "Show desktop notifications for application lifecycle events."));
+                appearanceFields.Children.Add(
+                    FieldLabel.WithHelp(notificationsField, "Show desktop notifications for application lifecycle events.")
+                );
                 if (owner?.Interactions is { } interactions)
                 {
                     appearanceFields.Children.Add(
@@ -287,7 +306,11 @@ internal sealed partial class DesktopApp(ManagerOwner? owner, string settingsPat
                     appearanceFields.Children.Add(
                         Command(
                             "Windows sign-in",
-                            () => OpenUtilityAsync<SignInStartupPage>(() => new SignInStartupPage(startupExecutable)),
+                            () => OpenUtilityAsync<SignInStartupPage>(() => new SignInStartupPage(
+                                    startupExecutable,
+                                    logging?.Factory.CreateLogger<SignInStartupPage>()
+                                )
+                            ),
                             hint: () => "Review or change whether Process Yard starts when you sign in to Windows."
                         )
                     );
@@ -302,9 +325,11 @@ internal sealed partial class DesktopApp(ManagerOwner? owner, string settingsPat
                         defaultCatalogPath,
                         async updated =>
                         {
-                            await ManagerSettingsStore.SaveAsync(settingsPath, updated);
+                            await ManagerSettingsStore.SaveAsync(settingsPath, updated, logging?.Factory);
                             return null;
-                        }
+                        },
+                        logging?.DirectoryPath,
+                        logging?.Factory.CreateLogger<SettingsPage>()
                     ),
                     settings: true
                 );
@@ -381,6 +406,12 @@ internal sealed partial class DesktopApp(ManagerOwner? owner, string settingsPat
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
+                    logging?.Factory.CreateLogger<DesktopApp>()
+                        .LogError(
+                            "Desktop preferences could not be saved ({ErrorType}, {ErrorCode})",
+                            exception.GetType().Name,
+                            exception.HResult
+                        );
                     if (tray is not null)
                     {
                         tray.ToolTipText = $"ProcessYard · Could not save desktop preferences: {exception.Message}";
@@ -492,7 +523,10 @@ internal sealed partial class DesktopApp(ManagerOwner? owner, string settingsPat
         var busy = false;
         if (unavailable is not null)
         {
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(CommandAvailabilityRefreshIntervalMilliseconds) };
+            var timer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(CommandAvailabilityRefreshIntervalMilliseconds)
+            };
             timer.Tick += (_, _) => Update();
             button.AttachedToVisualTree += (_, _) =>
             {
@@ -566,8 +600,5 @@ internal sealed partial class DesktopApp(ManagerOwner? owner, string settingsPat
         Avalonia.Automation.AutomationProperties.SetHelpText(control, hint ?? "");
     }
 
-    private static SelectableTextBlock Text(string value) => new()
-    {
-        Text = value, TextWrapping = TextWrapping.Wrap
-    };
+    private static SelectableTextBlock Text(string value) => new() { Text = value, TextWrapping = TextWrapping.Wrap };
 }

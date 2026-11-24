@@ -74,9 +74,10 @@ internal sealed class PointerHints
     private void OnTapped(object? sender, TappedEventArgs args)
     {
         if (args.Pointer.Type == PointerType.Touch && args.Source is Control source &&
-            source.GetSelfAndVisualAncestors().OfType<Button>()
-                .FirstOrDefault(static button => button.Classes.Contains(FieldLabel.HelpIconClass)) is { Parent: Control title } &&
-            ToolTip.GetTip(title) is not null)
+            source.GetSelfAndVisualAncestors()
+                    .OfType<Button>()
+                    .FirstOrDefault(static button => button.Classes.Contains(FieldLabel.HelpIconClass)) is
+                { Parent: Control title } && ToolTip.GetTip(title) is not null)
         {
             this.Close();
             this._candidate = title;
@@ -104,5 +105,6 @@ internal sealed class PointerHints
         => hit.GetSelfAndVisualAncestors()
             .OfType<Control>()
             .FirstOrDefault(static control => ToolTip.GetTip(control) is not null &&
-                                              (control.IsEffectivelyEnabled || ToolTip.GetShowOnDisabled(control)));
+                                              (control.IsEffectivelyEnabled || ToolTip.GetShowOnDisabled(control))
+            );
 }

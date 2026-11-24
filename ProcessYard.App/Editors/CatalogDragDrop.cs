@@ -10,25 +10,37 @@ internal sealed class CatalogDragDrop(CatalogStore catalog, Func<bool, string, s
 {
     private DragItem? _drag;
 
-    internal static bool CanDrop(CatalogStore store, bool group, string source, string? destination,
-        CatalogDropPosition position)
+    internal static bool CanDrop(CatalogStore store, bool group, string source, string? destination, CatalogDropPosition position)
     {
         var owner = store.GetGroupFile(source);
-        return owner?.RegistrationId == store.GetGroupFile(destination)?.RegistrationId && owner?.RootId != source &&
-               CanDrop(store.GetDocumentCatalog(source), group, source, destination, position, owner?.RootId);
+        return owner?.RegistrationId == store.GetGroupFile(destination)?.RegistrationId && owner?.RootId != source && CanDrop(
+            store.GetDocumentCatalog(source),
+            group,
+            source,
+            destination,
+            position,
+            owner?.RootId
+        );
     }
 
-    internal static bool CanDrop(Catalog snapshot, bool group, string source, string? destination,
-        CatalogDropPosition position, string? linkedRootId = null)
+    internal static bool CanDrop(
+        Catalog snapshot,
+        bool group,
+        string source,
+        string? destination,
+        CatalogDropPosition position,
+        string? linkedRootId = null)
     {
         try
         {
             var candidate = CatalogEdits.MoveRelative(snapshot, group, source, destination, position);
             CatalogValidation.Validate(candidate, allowQualifiedIds: true, allowSourcePaths: true);
-            return !ReferenceEquals(snapshot, candidate) &&
-                   (linkedRootId is null ||
-                    (candidate.Groups.Count(static item => item.GroupBehavior?.GroupId is null) == 1 &&
-                     candidate.Applications.All(static item => item.GroupBehavior?.GroupId is not null)));
+            return !ReferenceEquals(snapshot, candidate) && (linkedRootId is null ||
+                                                             (candidate.Groups.Count(static item
+                                                                 => item.GroupBehavior?.GroupId is null
+                                                             ) == 1 && candidate.Applications.All(static item
+                                                                 => item.GroupBehavior?.GroupId is not null
+                                                             )));
         }
         catch (Exception exception) when (exception is CatalogValidationException or ArgumentException or KeyNotFoundException)
         {

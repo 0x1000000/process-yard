@@ -19,7 +19,10 @@ public sealed class CatalogPersistenceTests
             var original = await File.ReadAllBytesAsync(legacyPath);
 
             await using var session = await ManagerSession.OpenAsync(
-                directory.FullName, new WindowsProcessRunner(), destination, [legacyPath]
+                directory.FullName,
+                new WindowsProcessRunner(),
+                destination,
+                [legacyPath]
             );
             Assert.Equal("Original", Assert.Single(session.Catalog.Current.Groups).Name);
             Assert.Equal(original, await File.ReadAllBytesAsync(destination));
@@ -27,7 +30,10 @@ public sealed class CatalogPersistenceTests
 
             await store.CommitAsync(_ => new([new("folder", "Legacy", null, [])], []));
             await using var restarted = await ManagerSession.OpenAsync(
-                directory.FullName, new WindowsProcessRunner(), destination, [legacyPath]
+                directory.FullName,
+                new WindowsProcessRunner(),
+                destination,
+                [legacyPath]
             );
             Assert.Equal("Original", Assert.Single(restarted.Catalog.Current.Groups).Name);
             Assert.True(File.Exists(legacyPath));

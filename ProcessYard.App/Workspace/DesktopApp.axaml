@@ -21,7 +21,9 @@
                     <SolidColorBrush x:Key="YardSelected">#E8EBF8</SolidColorBrush>
                     <SolidColorBrush x:Key="YardHover">#F1F3FC</SolidColorBrush>
                     <SolidColorBrush x:Key="YardDanger">#9F2944</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardStoppedBackground">#F9E4E8</SolidColorBrush>
                     <SolidColorBrush x:Key="YardPositive">#146446</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardRunningBackground">#DDF1E7</SolidColorBrush>
                     <SolidColorBrush x:Key="YardWaiting">#684396</SolidColorBrush>
                     <SolidColorBrush x:Key="YardTransition">#805000</SolidColorBrush>
                 </ResourceDictionary>
@@ -37,7 +39,9 @@
                     <SolidColorBrush x:Key="YardSelected">#D6EEE5</SolidColorBrush>
                     <SolidColorBrush x:Key="YardHover">#ECEDE1</SolidColorBrush>
                     <SolidColorBrush x:Key="YardDanger">#9D2E42</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardStoppedBackground">#F6E0DC</SolidColorBrush>
                     <SolidColorBrush x:Key="YardPositive">#17634D</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardRunningBackground">#E1EFE0</SolidColorBrush>
                     <SolidColorBrush x:Key="YardWaiting">#684396</SolidColorBrush>
                     <SolidColorBrush x:Key="YardTransition">#805000</SolidColorBrush>
                 </ResourceDictionary>
@@ -53,7 +57,9 @@
                     <SolidColorBrush x:Key="YardSelected">#283F5F</SolidColorBrush>
                     <SolidColorBrush x:Key="YardHover">#2B3748</SolidColorBrush>
                     <SolidColorBrush x:Key="YardDanger">#FF9BAA</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardStoppedBackground">#402B35</SolidColorBrush>
                     <SolidColorBrush x:Key="YardPositive">#87DEC1</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardRunningBackground">#233B33</SolidColorBrush>
                     <SolidColorBrush x:Key="YardWaiting">#D3B4FA</SolidColorBrush>
                     <SolidColorBrush x:Key="YardTransition">#FFD087</SolidColorBrush>
                 </ResourceDictionary>
@@ -145,7 +151,8 @@
         <Style Selector="Button.page-back:pressed /template/ ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource YardHover}" />
         </Style>
-        <Style Selector="Button.field-help /template/ ContentPresenter, Button.field-help:pointerover /template/ ContentPresenter, Button.field-help:pressed /template/ ContentPresenter">
+        <Style
+            Selector="Button.field-help /template/ ContentPresenter, Button.field-help:pointerover /template/ ContentPresenter, Button.field-help:pressed /template/ ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
         </Style>
@@ -220,7 +227,7 @@
         <Style Selector="ContentControl.tree-status-icon.running">
             <Setter Property="Foreground" Value="{DynamicResource YardPositive}" />
         </Style>
-        <Style Selector="ContentControl.tree-status-icon.failed">
+        <Style Selector="ContentControl.tree-status-icon.failed, ContentControl.tree-status-icon.stopped-counter">
             <Setter Property="Foreground" Value="{DynamicResource YardDanger}" />
         </Style>
         <Style Selector="TextBlock.waiting">
@@ -259,6 +266,12 @@
             <Setter Property="Background" Value="{DynamicResource YardRail}" />
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="Padding" Value="8,4" />
+        </Style>
+        <Style Selector="Border.status.stopped">
+            <Setter Property="Background" Value="{DynamicResource YardStoppedBackground}" />
+        </Style>
+        <Style Selector="Border.status.running">
+            <Setter Property="Background" Value="{DynamicResource YardRunningBackground}" />
         </Style>
         <Style Selector="TextBlock.running">
             <Setter Property="Foreground" Value="{DynamicResource YardPositive}" />

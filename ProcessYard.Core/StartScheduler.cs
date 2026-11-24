@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using Microsoft.Extensions.Logging;
 
 namespace ProcessYard.Core;
 
@@ -7,14 +8,17 @@ public sealed record WorkResult(bool Succeeded, string? Detail = null);
 
 public sealed record StartObservation(StartOccurrence Work, WorkResult Result, string? FailedPrerequisite);
 
-public interface IStartExecutor
+internal interface IStartExecutor
 {
     Task<WorkResult> PrepareGroupAsync(Group group, CancellationToken cancellationToken);
 
     Task<WorkResult> StartTargetAsync(StartOccurrence occurrence, CancellationToken cancellationToken);
 }
 
-public sealed class StartScheduler(IStartExecutor executor, Action<StartObservation>? onPrerequisiteFailure = null)
+internal sealed class StartScheduler(
+    IStartExecutor executor,
+    Action<StartObservation>? onPrerequisiteFailure = null,
+    ILogger? logger = null)
 {
     public async Task<ImmutableArray<StartObservation>> RunAsync(
         StartBranch branch,
@@ -61,8 +65,11 @@ public sealed class StartScheduler(IStartExecutor executor, Action<StartObservat
                 cancellationToken.ThrowIfCancellationRequested();
                 var prerequisite = groups.GetOrAdd(
                         group.Id,
-                        _ => new Lazy<Task<WorkResult>>(()
-                            => ObserveAsync(() => executor.PrepareGroupAsync(group, cancellationToken))
+                        _ => new Lazy<Task<WorkResult>>(() => ObserveAsync(
+                                () => executor.PrepareGroupAsync(group, cancellationToken),
+                                "Group preparation",
+                                group.Id
+                            )
                         )
                     )
                     .Value;
@@ -76,10 +83,14 @@ public sealed class StartScheduler(IStartExecutor executor, Action<StartObservat
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            return new(work, await ObserveAsync(() => executor.StartTargetAsync(work, cancellationToken)), null);
+            return new(
+                work,
+                await ObserveAsync(() => executor.StartTargetAsync(work, cancellationToken), "Target startup", work.Target.Id),
+                null
+            );
         }
 
-        async Task<WorkResult> ObserveAsync(Func<Task<WorkResult>> operation)
+        async Task<WorkResult> ObserveAsync(Func<Task<WorkResult>> operation, string operationName, string subjectId)
         {
             try
             {
@@ -88,6 +99,13 @@ public sealed class StartScheduler(IStartExecutor executor, Action<StartObservat
             catch (Exception exception) when (exception is not OperationCanceledException ||
                                               !cancellationToken.IsCancellationRequested)
             {
+                logger?.LogError(
+                    "{Operation} failed for {SubjectId} ({ErrorType}, {ErrorCode})",
+                    operationName,
+                    subjectId,
+                    exception.GetType().Name,
+                    exception.HResult
+                );
                 return new(false, exception.Message);
             }
         }

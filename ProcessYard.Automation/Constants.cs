@@ -44,6 +44,7 @@ internal static class AutomationItemKinds
 internal static class AutomationToolSchemas
 {
     internal const string NoArguments = """{"type":"object","additionalProperties":false}""";
+
     internal static readonly string WaitProperty = FormattableString.Invariant(
         $$$""" "{{{AutomationParameterNames.Wait}}}":{"type":"integer","minimum":0,"maximum":{{{int.MaxValue}}}} """
     );

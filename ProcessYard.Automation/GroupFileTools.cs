@@ -19,11 +19,14 @@ internal static class GroupFileTools
         Description = "Register a group definition file for this session or persist its reference.",
         InputSchema = JsonSerializer.Deserialize(
             $$$"""{"type":"object","required":["{{{PathParameter}}}","{{{ModeParameter}}}"],"properties":{"{{{PathParameter}}}":{"type":"string"},"{{{ModeParameter}}}":{"enum":["{{{Temporary}}}","{{{Permanent}}}"]}},"additionalProperties":false}""",
-            AutomationJson.Default.JsonElement)
+            AutomationJson.Default.JsonElement
+        )
     };
 
     internal static async ValueTask<CallToolResult> AddAsync(
-        CatalogStore store, CallToolRequestParams call, CancellationToken cancellationToken)
+        CatalogStore store,
+        CallToolRequestParams call,
+        CancellationToken cancellationToken)
     {
         if (call.Arguments is not { Count: 2 } args || !args.TryGetValue(PathParameter, out var pathValue) ||
             pathValue.ValueKind != JsonValueKind.String || pathValue.GetString() is not { } path ||
@@ -39,7 +42,7 @@ internal static class GroupFileTools
             return CatalogTools.Result("""{"accepted":true}""");
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
-                                            or ArgumentException or CatalogValidationException or JsonException)
+                                          or ArgumentException or CatalogValidationException or JsonException)
         {
             return CatalogTools.Result(error.Message, true);
         }

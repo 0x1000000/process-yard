@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using ProcessYard.Core.Logs;
 using ProcessYard.Core.Transitions;
 
@@ -49,6 +50,8 @@ public sealed record RunSnapshot(
     public DateTimeOffset? StartedAt { get; init; }
 
     public DateTimeOffset? FinishedAt { get; init; }
+
+    [JsonIgnore] public int? ProcessId { get; init; }
 
     public bool CanStart
         => !this.IsScheduled && this.State is ProcessState.Stopped or ProcessState.Completed or ProcessState.Failed;

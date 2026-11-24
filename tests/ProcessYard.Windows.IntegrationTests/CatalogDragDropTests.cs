@@ -14,17 +14,23 @@ public sealed class CatalogDragDropTests
         {
             var primary = Path.Combine(directory.FullName, "managed-apps.json");
             var source = Path.Combine(directory.FullName, "linked.json");
-            await File.WriteAllTextAsync(primary, """
+            await File.WriteAllTextAsync(
+                primary,
+                """
                 {"groups":[{"id":"local","name":"Local"}],"applications":[]}
-                """);
-            await File.WriteAllTextAsync(source, """
+                """
+            );
+            await File.WriteAllTextAsync(
+                source,
+                """
                 {
                   "namespace":"project",
                   "groups":[{"id":"root","name":"Root"},{"id":"child","name":"Child","groupBehavior":{"groupId":"root"}}],
                   "applications":[{"id":"script","name":"Script","groupBehavior":{"groupId":"root"},"runApplication":false,
                     "preparationSteps":[{"id":"prep","name":"Prepare","script":"exit 0"}]}]
                 }
-                """);
+                """
+            );
             var store = await CatalogStore.OpenAsync(primary);
             await store.AddGroupFileAsync(source, permanent: false);
             Assert.False(CatalogDragDrop.CanDrop(store, false, "project:script", "local", CatalogDropPosition.Into));

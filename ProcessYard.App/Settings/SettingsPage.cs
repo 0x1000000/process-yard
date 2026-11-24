@@ -2,6 +2,7 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Microsoft.Extensions.Logging;
 using ProcessYard.App.Editors;
 using ProcessYard.App.Workspace;
 using ProcessYard.Automation;
@@ -20,7 +21,9 @@ internal sealed class SettingsPage : WorkspacePage
         ManagerSettings? settings,
         string? loadError,
         string defaultCatalogPath,
-        Func<ManagerSettings, Task<string?>> saveSettings)
+        Func<ManagerSettings, Task<string?>> saveSettings,
+        string? logDirectory = null,
+        ILogger<SettingsPage>? logger = null)
     {
         var page = new StackPanel { Spacing = 18 };
         page.Children.Add(FormCard(appearance));
@@ -37,8 +40,13 @@ internal sealed class SettingsPage : WorkspacePage
         }
 
         var catalog = Section("Application storage");
-        var definition = Field(catalog, "Catalog file", settings.DefinitionPath ?? defaultCatalogPath,
-            "The JSON file that stores the application catalog. Clear the field to use the default file.", required: false);
+        var definition = Field(
+            catalog,
+            "Catalog file",
+            settings.DefinitionPath ?? defaultCatalogPath,
+            "The JSON file that stores the application catalog. Clear the field to use the default file.",
+            required: false
+        );
         definition.PlaceholderText = defaultCatalogPath;
         var browse = PathPicker.Browse(
             definition,
@@ -54,19 +62,25 @@ internal sealed class SettingsPage : WorkspacePage
         var automationFields = Section("Local automation");
         var automation = new CheckBox { Content = "Enable local automation", IsChecked = settings.AutomationEnabled };
         automationFields.Children.Add(FieldLabel.WithHelp(automation, "Allow local clients to connect to the MCP endpoint."));
-        var binding = Field(automationFields, "Automation binding", settings.Binding,
-            "The HTTP loopback address and port for the local MCP endpoint.", required: true);
+        var binding = Field(
+            automationFields,
+            "Automation binding",
+            settings.Binding,
+            "The HTTP loopback address and port for the local MCP endpoint.",
+            required: true
+        );
         binding.InnerRightContent = new TextBlock
         {
-            Text = AutomationPaths.Mcp,
-            Margin = new Thickness(8, 0),
-            VerticalAlignment = VerticalAlignment.Center
+            Text = AutomationPaths.Mcp, Margin = new Thickness(8, 0), VerticalAlignment = VerticalAlignment.Center
         };
-        var copyUrl = ClipboardButton.Create("Copy MCP URL", "Copy the MCP endpoint URL.", () =>
-            binding.Text?.Trim().TrimEnd('/') + AutomationPaths.Mcp);
+        var copyUrl = ClipboardButton.Create(
+            "Copy MCP URL",
+            "Copy the MCP endpoint URL.",
+            () => binding.Text?.Trim().TrimEnd('/') + AutomationPaths.Mcp
+        );
         copyUrl.IsEnabled = ManagerSettingsValidation.TryGetBinding(settings.Binding, out _, out _);
-        binding.TextChanged += (_, _) =>
-            copyUrl.IsEnabled = ManagerSettingsValidation.TryGetBinding(binding.Text?.Trim() ?? "", out _, out _);
+        binding.TextChanged += (_, _)
+            => copyUrl.IsEnabled = ManagerSettingsValidation.TryGetBinding(binding.Text?.Trim() ?? "", out _, out _);
         automationFields.Children.Remove(binding);
         var bindingRow = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, Children = { binding, copyUrl } };
         Grid.SetColumn(copyUrl, 1);
@@ -74,14 +88,20 @@ internal sealed class SettingsPage : WorkspacePage
 
         var header = new TextBlock { Text = AuthorizationHeader, VerticalAlignment = VerticalAlignment.Center };
         var copyHeader = ClipboardButton.Create(
-            "Copy Authorization header name", "Copy the Authorization header name.", static () => AuthorizationHeader);
+            "Copy Authorization header name",
+            "Copy the Authorization header name.",
+            static () => AuthorizationHeader
+        );
         var separator = new TextBlock { Text = ":", VerticalAlignment = VerticalAlignment.Center };
         var token = new TextBox { Text = settings.Token ?? "", PasswordChar = '*' };
-        automationFields.Children.Add(new FieldLabel(token, "Bearer token", "The secret local clients use to authenticate.",
-            required: true));
+        automationFields.Children.Add(
+            new FieldLabel(token, "Bearer token", "The secret local clients use to authenticate.", required: true)
+        );
         var copyToken = ClipboardButton.Create(
-            "Copy bearer token", "Copy the Authorization header value.",
-            () => string.IsNullOrEmpty(token.Text) ? null : $"{BearerScheme} {token.Text}");
+            "Copy bearer token",
+            "Copy the Authorization header value.",
+            () => string.IsNullOrEmpty(token.Text) ? null : $"{BearerScheme} {token.Text}"
+        );
         var reveal = new CheckBox { Content = "Reveal bearer token" };
         reveal.IsCheckedChanged += (_, _) => token.RevealPassword = reveal.IsChecked == true;
         var regenerate = new Button { Content = "Regenerate token" };
@@ -94,7 +114,15 @@ internal sealed class SettingsPage : WorkspacePage
         {
             ColumnDefinitions = new("Auto,Auto,Auto,*,Auto,Auto"),
             ColumnSpacing = 8,
-            Children = { header, copyHeader, separator, token, copyToken, regenerate }
+            Children =
+            {
+                header,
+                copyHeader,
+                separator,
+                token,
+                copyToken,
+                regenerate
+            }
         };
         Grid.SetColumn(copyHeader, 1);
         Grid.SetColumn(separator, 2);
@@ -105,8 +133,13 @@ internal sealed class SettingsPage : WorkspacePage
         automationFields.Children.Add(FieldLabel.WithHelp(reveal, "Show the token on screen while this box is checked."));
 
         var retention = Section("Output retention");
-        var lines = Field(retention, "Retained lines per step", settings.RetainedLines.ToString(CultureInfo.InvariantCulture),
-            "The maximum number of output lines kept for each step.", required: true);
+        var lines = Field(
+            retention,
+            "Retained lines per step",
+            settings.RetainedLines.ToString(CultureInfo.InvariantCulture),
+            "The maximum number of output lines kept for each step.",
+            required: true
+        );
         var characters = Field(
             retention,
             "Retained characters per step",
@@ -115,6 +148,47 @@ internal sealed class SettingsPage : WorkspacePage
             required: true
         );
         retention.Children.Add(new TextBlock { Text = "Manager settings apply after restart.", Classes = { "secondary" } });
+        var logging = settings.InternalLogging ?? new InternalLoggingSettings();
+        var loggingFields = Section("Internal logging");
+        var loggingEnabled = new CheckBox { Content = "Enable internal logging", IsChecked = logging.Enabled };
+        loggingFields.Children.Add(FieldLabel.WithHelp(loggingEnabled, "Write application diagnostics to rolling files."));
+        var minimumLevel = new ComboBox
+        {
+            ItemsSource = Enum.GetValues<LogLevel>().Where(static level => level != LogLevel.None).ToArray(),
+            SelectedItem = logging.MinimumLevel
+        };
+        loggingFields.Children.Add(
+            new FieldLabel(minimumLevel, "Minimum level", "The lowest severity written to disk.", required: true)
+        );
+        loggingFields.Children.Add(minimumLevel);
+        var logSize = Field(
+            loggingFields,
+            "File size limit (MiB)",
+            logging.MaxFileSizeMiB.ToString(CultureInfo.InvariantCulture),
+            "Start a new log file at this size.",
+            required: true
+        );
+        var logCount = Field(
+            loggingFields,
+            "Retained log files",
+            logging.RetainedFileCount.ToString(CultureInfo.InvariantCulture),
+            "The number of operational log files to keep, including the active file.",
+            required: true
+        );
+        if (logDirectory is not null)
+        {
+            loggingFields.Children.Add(
+                new SelectableTextBlock { Text = logDirectory, TextWrapping = Avalonia.Media.TextWrapping.Wrap }
+            );
+        }
+
+        loggingFields.Children.Add(
+            new TextBlock
+            {
+                Text = "Changes apply after restart. Errors before settings load are always logged.",
+                Classes = { "secondary" }
+            }
+        );
         var status = new SelectableTextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var save = new Button { Content = "Save", IsDefault = true };
         this.BuildPage("Settings", scroller, save, status, isRootPage: true);
@@ -124,7 +198,8 @@ internal sealed class SettingsPage : WorkspacePage
             binding,
             token,
             lines,
-            characters
+            characters,
+            loggingFields
         );
         save.Click += async (_, _) =>
         {
@@ -135,7 +210,21 @@ internal sealed class SettingsPage : WorkspacePage
                     out var characterLimit
                 ))
             {
+                logger?.LogWarning("Settings save rejected because output retention limits are invalid");
                 status.Text = "Enter whole numbers for the retention limits.";
+                return;
+            }
+
+            if (minimumLevel.SelectedItem is not LogLevel level ||
+                !int.TryParse(logSize.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var size) || !int.TryParse(
+                    logCount.Text,
+                    NumberStyles.Integer,
+                    CultureInfo.InvariantCulture,
+                    out var count
+                ))
+            {
+                logger?.LogWarning("Settings save rejected because internal logging fields are invalid");
+                status.Text = "Choose a log level and enter whole numbers for log size and retention.";
                 return;
             }
 
@@ -146,12 +235,18 @@ internal sealed class SettingsPage : WorkspacePage
                 token.Text,
                 lineLimit,
                 characterLimit,
-                string.IsNullOrEmpty(catalogPath) || string.Equals(catalogPath, defaultCatalogPath, StringComparison.OrdinalIgnoreCase)
+                string.IsNullOrEmpty(catalogPath) || string.Equals(
+                    catalogPath,
+                    defaultCatalogPath,
+                    StringComparison.OrdinalIgnoreCase
+                )
                     ? null
-                    : catalogPath
+                    : catalogPath,
+                new(loggingEnabled.IsChecked == true, level, size, count)
             );
             if (ManagerSettingsValidation.Validate(candidate) is { } error)
             {
+                logger?.LogWarning("Settings save rejected by profile validation");
                 status.Text = error;
                 return;
             }
@@ -172,7 +267,8 @@ internal sealed class SettingsPage : WorkspacePage
                         binding,
                         token,
                         lines,
-                        characters
+                        characters,
+                        loggingFields
                     );
                 }
             }

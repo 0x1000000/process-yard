@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using ModelContextProtocol;
@@ -6,7 +7,6 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Protocol;
 using ProcessYard.Core;
-using ProcessYard.Core.Automation;
 using ProcessYard.Core.Runtime;
 
 namespace ProcessYard.Automation;
@@ -26,7 +26,7 @@ internal sealed record CatalogObservation(
 [JsonSerializable(typeof(CatalogObservation[]))]
 internal partial class AutomationJson : JsonSerializerContext;
 
-internal static class CatalogTools
+internal static partial class CatalogTools
 {
     private const string ListToolsMethod = "tools/list";
     private const string CallToolMethod = "tools/call";
@@ -35,10 +35,7 @@ internal static class CatalogTools
     {
         Name = "list_managed_apps",
         Description = "List application and link definitions in catalog order.",
-        InputSchema = JsonSerializer.Deserialize(
-            AutomationToolSchemas.NoArguments,
-            AutomationJson.Default.JsonElement
-        )
+        InputSchema = JsonSerializer.Deserialize(AutomationToolSchemas.NoArguments, AutomationJson.Default.JsonElement)
     };
 
     private static readonly Tool GetTool = new()
@@ -58,6 +55,17 @@ internal static class CatalogTools
         InputSchema = ListTool.InputSchema
     };
 
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Dispatching MCP tool {ToolName}")]
+    private static partial void LogToolDispatch(ILogger logger, string toolName);
+
+    [LoggerMessage(Message = "MCP tool {ToolName} completed with success {Succeeded} in {ElapsedMilliseconds:F1} ms")]
+    private static partial void LogToolOutcome(
+        ILogger logger,
+        LogLevel level,
+        string toolName,
+        bool succeeded,
+        double elapsedMilliseconds);
+
     public static void Register(
         IServiceCollection services,
         CatalogStore store,
@@ -66,7 +74,9 @@ internal static class CatalogTools
         Func<bool> scheduleShutdown,
         bool canShutdown,
         McpInteractionLog? log,
-        string credential)
+        string credential,
+        ILogger? logger,
+        Action markFailureLogged)
     {
         Tool[] tools = runtime is null
             ? [ListTool, GetTool, .. GroupTools.CatalogToolsList]
@@ -77,12 +87,14 @@ internal static class CatalogTools
             tools = [.. tools, ShutdownTool];
         }
 
+        var registeredNames = tools.Select(static tool => tool.Name).ToHashSet(StringComparer.Ordinal);
         services.AddMcpServer()
             .WithHttpTransport(options => options.Stateless = true)
             .WithListToolsHandler((request, _) =>
                 {
                     var start = Stopwatch.GetTimestamp();
                     var result = new ListToolsResult { Tools = tools };
+                    logger?.LogDebug("MCP discovery returned {ToolCount} tools", tools.Length);
                     log?.Record(
                         request.JsonRpcRequest.Id.ToString(),
                         ListToolsMethod,
@@ -100,6 +112,12 @@ internal static class CatalogTools
                 {
                     var start = Stopwatch.GetTimestamp();
                     var call = request.Params;
+                    var toolName = call?.Name is { } name && registeredNames.Contains(name) ? name : "unknown";
+                    if (logger is not null)
+                    {
+                        LogToolDispatch(logger, toolName);
+                    }
+
                     var definitionCall = DefinitionTools.Handles(call?.Name) || call?.Name == GroupFileTools.AddTool.Name;
                     var requestId = request.JsonRpcRequest.Id.ToString();
                     var arguments = definitionCall || log is null || request.JsonRpcRequest.Params is not { } raw
@@ -108,6 +126,22 @@ internal static class CatalogTools
                     try
                     {
                         var result = await InvokeAsync(call, cancellationToken);
+                        if (logger is not null)
+                        {
+                            if (result.IsError == true)
+                            {
+                                markFailureLogged();
+                            }
+
+                            LogToolOutcome(
+                                logger,
+                                result.IsError == true ? LogLevel.Warning : LogLevel.Information,
+                                toolName,
+                                result.IsError != true,
+                                Stopwatch.GetElapsedTime(start).TotalMilliseconds
+                            );
+                        }
+
                         log?.Record(
                             requestId,
                             CallToolMethod,
@@ -122,6 +156,24 @@ internal static class CatalogTools
                     }
                     catch (Exception exception)
                     {
+                        if (logger is not null)
+                        {
+                            if (exception is OperationCanceledException && cancellationToken.IsCancellationRequested)
+                            {
+                                logger.LogDebug("MCP tool {ToolName} was cancelled", toolName);
+                            }
+                            else
+                            {
+                                markFailureLogged();
+                                logger.LogError(
+                                    "MCP tool {ToolName} failed unexpectedly ({ErrorType}, {ErrorCode})",
+                                    toolName,
+                                    exception.GetType().Name,
+                                    exception.HResult
+                                );
+                            }
+                        }
+
                         log?.Record(
                             requestId,
                             CallToolMethod,
@@ -164,8 +216,8 @@ internal static class CatalogTools
                     Result(JsonSerializer.Serialize(List(applications, catalog), AutomationJson.Default.CatalogObservationArray))
                 );
 
-            if (call?.Name == GetTool.Name && call.Arguments is { } arguments && arguments.TryGetValue(AutomationParameterNames.Id, out var id) &&
-                id.ValueKind == JsonValueKind.String)
+            if (call?.Name == GetTool.Name && call.Arguments is { } arguments &&
+                arguments.TryGetValue(AutomationParameterNames.Id, out var id) && id.ValueKind == JsonValueKind.String)
             {
                 var resolved = AutomationCatalogIds.Resolve(catalog, id.GetString());
                 if (resolved.Error is { } error)

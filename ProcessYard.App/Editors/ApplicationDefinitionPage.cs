@@ -11,47 +11,95 @@ namespace ProcessYard.App.Editors;
 
 internal sealed class ApplicationDefinitionPage : WorkspacePage
 {
-    internal ApplicationDefinitionPage(Catalog catalog, Entry entry, string? originalId, Func<Entry, Task<string?>> saveDraft,
-        string? defaultDirectory = null, string? groupNamespace = null)
+    internal ApplicationDefinitionPage(
+        Catalog catalog,
+        Entry entry,
+        string? originalId,
+        Func<Entry, Task<string?>> saveDraft,
+        string? defaultDirectory = null,
+        string? groupNamespace = null)
     {
         var general = Section();
-        var nameFields = new StackPanel { Spacing = 6 };
-        var idFields = new StackPanel { Spacing = 6 };
+        var nameFields = new StackPanel { Spacing = EditFormSpacing.LabelSpacing };
+        var idFields = new StackPanel { Spacing = EditFormSpacing.LabelSpacing };
         var name = Field(nameFields, "Name", entry.Name, "The name shown in the application list.", required: true);
-        var id = Field(idFields, "ID", CatalogIds.Local(entry.Id), "The unique ID used to reference this application.", required: true);
+        var id = Field(
+            idFields,
+            "ID",
+            CatalogIds.Local(entry.Id),
+            "The unique ID used to reference this application.",
+            required: true
+        );
         idFields.Children.Remove(id);
         idFields.Children.Add(DefinitionIdField.WithPrefix(id, groupNamespace));
-        var identity = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 12, Children = { nameFields, idFields } };
+        var identity = new Grid
+        {
+            ColumnDefinitions = new("*,*"),
+            ColumnSpacing = EditFormSpacing.SectionSpacing,
+            Children = { nameFields, idFields }
+        };
         Grid.SetColumn(idFields, 1);
         general.Children.Add(identity);
-        var description = Field(general, "Description", entry.Description, "Notes shown in the application's details.",
-            required: false, multiline: true);
+        var description = Field(
+            general,
+            "Description",
+            entry.Description,
+            "Notes shown in the application's details.",
+            required: false,
+            multiline: true
+        );
         var placement = new PlacementFields(catalog, entry.GroupBehavior);
         general.Children.Add(placement);
         var preparation = new PreparationFields(entry.PreparationSteps, defaultDirectory) { Margin = new Thickness(12) };
 
         var application = Section();
-        var launch = entry.LaunchStep ?? new("launch", "Launch", null, [], WorkingDirectory: defaultDirectory);
-        var launchName = Field(application, "Launch step name", launch.Name, "The name shown for the launch step.",
-            requiredWhenEnabled: true);
-        var launchId = Field(application, "Launch step ID", launch.Id, "An ID unique among this application's steps.",
-            requiredWhenEnabled: true);
-        var url = Field(application, "Application URL", entry.Url, "An absolute HTTP or HTTPS link to open from the application details.",
-            required: false);
         var run = new CheckBox { Content = "Run application", IsChecked = entry.RunApplication };
         application.Children.Add(FieldLabel.WithHelp(run, "Start the executable when you start this application."));
-        var launchFields = new StackPanel { Spacing = application.Spacing };
+        var launch = entry.LaunchStep ?? new("launch", "Launch", null, [], WorkingDirectory: defaultDirectory);
+        var launchName = Field(
+            application,
+            "Launch step name",
+            launch.Name,
+            "The name shown for the launch step.",
+            requiredWhenEnabled: true
+        );
+        var launchId = Field(
+            application,
+            "Launch step ID",
+            launch.Id,
+            "An ID unique among this application's steps.",
+            requiredWhenEnabled: true
+        );
+        var url = Field(
+            application,
+            "Application URL",
+            entry.Url,
+            "An absolute HTTP or HTTPS link to open from the application details.",
+            required: false
+        );
+        var launchFields = new StackPanel { Spacing = application.Spacing, Margin = EditFormSpacing.BeforeField };
         application.Children.Add(launchFields);
         var executable = Field(launchFields, "Executable", launch.Executable, "The program to start.", requiredWhenEnabled: true);
         var browseExecutable = PathPicker.Browse(executable, "Browse for executable", folder: false);
         launchFields.Children.Add(browseExecutable);
-        var launchDirectory = Field(launchFields, "Working directory", launch.WorkingDirectory,
-            "The directory the program starts in.", required: false);
+        var launchDirectory = Field(
+            launchFields,
+            "Working directory",
+            launch.WorkingDirectory,
+            "The directory the program starts in.",
+            required: false
+        );
         var browseLaunchDirectory = PathPicker.Browse(launchDirectory, "Browse for working directory", folder: true);
         launchFields.Children.Add(browseLaunchDirectory);
         var initialArguments = launch.Arguments.IsDefaultOrEmpty ? "" : string.Join("\n", launch.Arguments);
-        var arguments = Field(launchFields, "Arguments", initialArguments, "Enter one command-line argument per line.",
-            required: false, multiline: true);
+        var arguments = Field(
+            launchFields,
+            "Arguments",
+            initialArguments,
+            "Enter one command-line argument per line.",
+            required: false,
+            multiline: true
+        );
         var environment = Field(
             launchFields,
             "Environment overrides",
@@ -61,9 +109,13 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             multiline: true
         );
         var shutdown = Choice(launchFields, "Shutdown mode", launch.Shutdown, "How ProcessYard stops the executable.");
-        var monitoring = Choice(launchFields, "Output monitoring", launch.EffectiveMonitoring,
-            "Choose whether output marks startup readiness or tracks processing activity.");
-        var readinessFields = new StackPanel { Spacing = application.Spacing };
+        var monitoring = Choice(
+            launchFields,
+            "Output monitoring",
+            launch.EffectiveMonitoring,
+            "Choose whether output marks startup readiness or tracks processing activity."
+        );
+        var readinessFields = new StackPanel { Spacing = application.Spacing, Margin = EditFormSpacing.BeforeField };
         readinessFields.Children.Add(new TextBlock { Text = "Startup readiness", Classes = { "section-title" } });
         var timeout = Field(
             readinessFields,
@@ -72,17 +124,37 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             "How long to wait for the startup keyword before reporting a timeout.",
             requiredWhenEnabled: true
         );
-        var startup = MarkerFields(readinessFields, "Startup keyword", launch.StartupKeyword,
-            "Output text that signals that the program is ready.", required: true);
+        var startup = MarkerFields(
+            readinessFields,
+            "Startup keyword",
+            launch.StartupKeyword,
+            "Output text that signals that the program is ready.",
+            required: true
+        );
         launchFields.Children.Add(readinessFields);
-        var continuousFields = new StackPanel { Spacing = application.Spacing };
+        var continuousFields = new StackPanel { Spacing = application.Spacing, Margin = EditFormSpacing.BeforeField };
         continuousFields.Children.Add(new TextBlock { Text = "Processing markers", Classes = { "section-title" } });
-        var success = MarkerFields(continuousFields, "Success keyword", launch.Success,
-            "Output text that signals successful processing.", required: true);
-        var failure = MarkerFields(continuousFields, "Error keyword", launch.Error,
-            "Output text that signals a processing failure.", required: false);
-        var processing = MarkerFields(continuousFields, "Processing keyword", launch.Processing,
-            "Output text that signals processing has started.", required: false);
+        var success = MarkerFields(
+            continuousFields,
+            "Success keyword",
+            launch.Success,
+            "Output text that signals successful processing.",
+            required: true
+        );
+        var failure = MarkerFields(
+            continuousFields,
+            "Error keyword",
+            launch.Error,
+            "Output text that signals a processing failure.",
+            required: false
+        );
+        var processing = MarkerFields(
+            continuousFields,
+            "Processing keyword",
+            launch.Processing,
+            "Output text that signals processing has started.",
+            required: false
+        );
         launchFields.Children.Add(continuousFields);
         run.IsCheckedChanged += (_, _) => RefreshLaunch();
         monitoring.SelectionChanged += (_, _) => RefreshLaunch();
@@ -95,12 +167,22 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
         watcher.Children.Add(watchFields);
         var log = entry.LogWatch ?? new LogWatch("log", "", "*.log");
         watchFields.Children.Add(new TextBlock { Text = "File matching", Classes = { "section-title" } });
-        var folder = Field(watchFields, "Absolute folder", log.Folder, "The folder that contains the application's log files.",
-            requiredWhenEnabled: true);
+        var folder = Field(
+            watchFields,
+            "Absolute folder",
+            log.Folder,
+            "The folder that contains the application's log files.",
+            requiredWhenEnabled: true
+        );
         var browseLogFolder = PathPicker.Browse(folder, "Browse for log folder", folder: true);
         watchFields.Children.Add(browseLogFolder);
-        var mask = Field(watchFields, "Filename mask", log.Mask, "The filename pattern used to find log files, such as *.log.",
-            requiredWhenEnabled: true);
+        var mask = Field(
+            watchFields,
+            "Filename mask",
+            log.Mask,
+            "The filename pattern used to find log files, such as *.log.",
+            requiredWhenEnabled: true
+        );
         var polling = Field(
             watchFields,
             "Fallback polling interval (seconds)",
@@ -108,11 +190,20 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             "How often to check for changes as a fallback. Enter zero to disable polling.",
             requiredWhenEnabled: true
         );
-        watchFields.Children.Add(new TextBlock { Text = "Retention and display", Classes = { "section-title" } });
-        var retention = Field(watchFields, "Retained log lines", log.RetainedLines.ToString(CultureInfo.InvariantCulture),
-            "The maximum number of log lines to keep.", requiredWhenEnabled: true);
+        watchFields.Children.Add(
+            new TextBlock { Text = "Retention and display", Classes = { "section-title" }, Margin = EditFormSpacing.BeforeField }
+        );
+        var retention = Field(
+            watchFields,
+            "Retained log lines",
+            log.RetainedLines.ToString(CultureInfo.InvariantCulture),
+            "The maximum number of log lines to keep.",
+            requiredWhenEnabled: true
+        );
         var primary = new CheckBox { Content = "Use log as primary output", IsChecked = log.Primary };
-        watchFields.Children.Add(FieldLabel.WithHelp(primary, "Show watched log lines as the application's main output."));
+        var primaryLabel = FieldLabel.WithHelp(primary, "Show watched log lines as the application's main output.");
+        primaryLabel.Margin = EditFormSpacing.BeforeField;
+        watchFields.Children.Add(primaryLabel);
         watch.IsCheckedChanged += (_, _) => RefreshWatcher();
         RefreshWatcher();
 
@@ -137,7 +228,8 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             application,
             url,
             () => Optional(url) is { } value && (!Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
-                                                 (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) || uri.Host.Length == 0)
+                                                 (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+                                                 uri.Host.Length == 0)
                 ? "Enter an absolute HTTP or HTTPS URL."
                 : null
         );
@@ -169,7 +261,8 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             watchFields,
             folder,
             () => watch.IsChecked == true && !Path.IsPathFullyQualified(folder.Text?.Trim() ?? "") &&
-                  !(defaultDirectory is not null && folder.Text?.Trim().StartsWith(defaultDirectory, StringComparison.OrdinalIgnoreCase) == true)
+                  !(defaultDirectory is not null &&
+                    folder.Text?.Trim().StartsWith(defaultDirectory, StringComparison.OrdinalIgnoreCase) == true)
                 ? "Enter an absolute folder path."
                 : null
         );
@@ -294,8 +387,11 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
                     WatchLog = watching,
                     LogWatch = !watching && entry.LogWatch is null && logDraft == log ? null : logDraft
                 };
-                CatalogValidation.Validate(CatalogEdits.SaveEntry(catalog, candidate, originalId),
-                    allowQualifiedIds: true, allowSourcePaths: true);
+                CatalogValidation.Validate(
+                    CatalogEdits.SaveEntry(catalog, candidate, originalId),
+                    allowQualifiedIds: true,
+                    allowSourcePaths: true
+                );
                 var error = await saveDraft(candidate);
                 if (error is null)
                 {
@@ -393,12 +489,13 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
     }
 
     private static IEnumerable<Control> Inputs(Panel panel) => panel.Children.SelectMany(static control => control switch
-    {
-        Panel nested => Inputs(nested),
-        Expander { Content: Panel body } => Inputs(body),
-        TextBox or CheckBox or ComboBox => [control],
-        _ => []
-    });
+        {
+            Panel nested => Inputs(nested),
+            Expander { Content: Panel body } => Inputs(body),
+            TextBox or CheckBox or ComboBox => [control],
+            _ => []
+        }
+    );
 
     private static object? InputValue(Control control) => control switch
     {
@@ -408,7 +505,7 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
         _ => null
     };
 
-    private static StackPanel Section() => new() { Margin = new Thickness(12), Spacing = 6 };
+    private static StackPanel Section() => new() { Margin = new Thickness(12), Spacing = EditFormSpacing.LabelSpacing };
 
     private static TabItem Tab(string name, Control content)
         => new()
@@ -418,28 +515,53 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
 
     private static string? Optional(TextBox field) => string.IsNullOrWhiteSpace(field.Text) ? null : field.Text.Trim();
 
-    private static TextBox Field(Panel panel, string label, string? text, string hint, bool? required = null,
-        bool multiline = false, bool requiredWhenEnabled = false)
+    private static TextBox Field(
+        Panel panel,
+        string label,
+        string? text,
+        string hint,
+        bool? required = null,
+        bool multiline = false,
+        bool requiredWhenEnabled = false)
     {
         var field = new TextBox { Text = text, AcceptsReturn = multiline, MinHeight = multiline ? 65 : 0 };
-        panel.Children.Add(new FieldLabel(field, label, hint, required, requiredWhenEnabled));
+        panel.Children.Add(
+            new FieldLabel(field, label, hint, required, requiredWhenEnabled)
+            {
+                Margin = panel.Children.Count == 0 ? default : EditFormSpacing.BeforeField
+            }
+        );
         panel.Children.Add(field);
         return field;
     }
 
     private static ComboBox Choice<T>(Panel panel, string label, T selected, string hint) where T : struct, Enum
     {
-        var field = new ComboBox { ItemsSource = Enum.GetValues<T>(), SelectedItem = selected, HorizontalAlignment = HorizontalAlignment.Stretch };
-        panel.Children.Add(new FieldLabel(field, label, hint));
+        var field = new ComboBox
+        {
+            ItemsSource = Enum.GetValues<T>(), SelectedItem = selected, HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        panel.Children.Add(new FieldLabel(field, label, hint) { Margin = EditFormSpacing.BeforeField });
         panel.Children.Add(field);
         return field;
     }
 
     private static Func<Marker?> MarkerFields(Panel panel, string label, Marker? initial, string hint, bool required)
     {
-        var text = Field(panel, label, initial?.Text, hint, required ? null : false, requiredWhenEnabled: required);
-        var stream = Choice(panel, $"{label} stream", initial?.Stream ?? MarkerStream.Both,
-            "Choose which output stream to check for this keyword.");
+        var text = Field(
+            panel,
+            label,
+            initial?.Text,
+            hint,
+            required ? null : false,
+            requiredWhenEnabled: required
+        );
+        var stream = Choice(
+            panel,
+            $"{label} stream",
+            initial?.Stream ?? MarkerStream.Both,
+            "Choose which output stream to check for this keyword."
+        );
         return () => text.Text is { Length: > 0 } value ? new(value, (MarkerStream)stream.SelectedItem!) : null;
     }
 

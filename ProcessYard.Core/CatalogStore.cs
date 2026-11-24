@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using ProcessYard.Core.Validation;
 
 namespace ProcessYard.Core;
@@ -9,9 +10,13 @@ public sealed class CatalogStore
     public const string ConfigDirectoryVariable = "PROCESS_YARD_CONFIG_DIR";
     public const string ConfigDirectoryToken = "%" + ConfigDirectoryVariable + "%";
 
-    public static async Task<CatalogStore> OpenAsync(string path, CancellationToken cancellationToken = default)
+    public static async Task<CatalogStore> OpenAsync(
+        string path,
+        CancellationToken cancellationToken = default,
+        ILoggerFactory? logging = null)
     {
-        var source = new CatalogDocumentStore(Path.GetFullPath(path));
+        var logger = logging?.CreateLogger<CatalogStore>();
+        var source = new CatalogDocumentStore(Path.GetFullPath(path), logger);
         CatalogDocument document;
         try
         {
@@ -19,43 +24,67 @@ public sealed class CatalogStore
         }
         catch (FileNotFoundException)
         {
+            logger?.LogDebug("No catalog file found, starting with an empty catalog");
             document = new([], []);
         }
         catch (DirectoryNotFoundException)
         {
+            logger?.LogDebug("No catalog directory found, starting with an empty catalog");
             document = new([], []);
         }
 
         CatalogValidation.Validate(document.Definitions);
-        var store = new CatalogStore(source, document);
+        var store = new CatalogStore(source, document, logger);
         foreach (var reference in document.GroupReferences.IsDefault ? [] : document.GroupReferences)
         {
             var referencePath = reference?.Path ?? "";
-            var linked = new CatalogDocumentStore(referencePath);
+            var linked = new CatalogDocumentStore(referencePath, logger);
             try
             {
-                linked = new(store.ResolvePath(referencePath));
+                linked = new(store.ResolvePath(referencePath), logger);
                 store._links = store._links.Add(await store.LoadAsync(linked, referencePath, true, null, cancellationToken));
             }
             catch (Exception error) when (IsSourceFailure(error) || error is ArgumentException or NotSupportedException)
             {
-                store._links = store._links.Add(new(linked, referencePath, true, null, null, null, error.Message));
+                logger?.LogWarning(
+                    "Linked catalog could not load ({ErrorType}, {ErrorCode})",
+                    error.GetType().Name,
+                    error.HResult
+                );
+                store._links = store._links.Add(
+                    new(
+                        linked,
+                        referencePath,
+                        true,
+                        null,
+                        null,
+                        null,
+                        error.Message
+                    )
+                );
             }
         }
 
         store.Publish();
+        logger?.LogInformation(
+            "Catalog loaded with {ApplicationCount} applications and {GroupCount} groups",
+            store.Current.Applications.Length,
+            store.Current.Groups.Length
+        );
         return store;
     }
 
     private readonly CatalogDocumentStore _source;
+    private readonly ILogger<CatalogStore>? _logger;
     private readonly SemaphoreSlim _writer = new(1);
     private CatalogDocument _document;
     private ImmutableArray<LinkedCatalog> _links = [];
     private Snapshot _snapshot;
 
-    private CatalogStore(CatalogDocumentStore source, CatalogDocument document)
+    private CatalogStore(CatalogDocumentStore source, CatalogDocument document, ILogger<CatalogStore>? logger)
     {
         this._source = source;
+        this._logger = logger;
         this._document = document;
         this._snapshot = new(document.Definitions, document.Definitions, [], []);
     }
@@ -63,6 +92,7 @@ public sealed class CatalogStore
     internal event Action? Committed;
 
     public Catalog Current => Volatile.Read(ref this._snapshot).Catalog;
+
     public ImmutableArray<LinkedGroupFile> GroupFiles => Volatile.Read(ref this._snapshot).Links;
 
     internal string? ResolveSourcePath(string id, string? path)
@@ -71,19 +101,23 @@ public sealed class CatalogStore
             : path;
 
     internal Preparation ResolvePreparation(string id, Preparation step)
-        => this.GetGroupFile(id) is { } source ? step with
-        {
-            WorkingDirectory = this.ResolveSourcePath(id, step.WorkingDirectory),
-            Environment = WithSourceEnvironment(step.Environment, source)
-        } : step;
+        => this.GetGroupFile(id) is { } source
+            ? step with
+            {
+                WorkingDirectory = this.ResolveSourcePath(id, step.WorkingDirectory),
+                Environment = WithSourceEnvironment(step.Environment, source)
+            }
+            : step;
 
     internal Launch ResolveLaunch(string id, Launch step)
-        => this.GetGroupFile(id) is { } source ? step with
-        {
-            Executable = this.ResolveSourcePath(id, step.Executable),
-            WorkingDirectory = this.ResolveSourcePath(id, step.WorkingDirectory),
-            Environment = WithSourceEnvironment(step.Environment, source)
-        } : step;
+        => this.GetGroupFile(id) is { } source
+            ? step with
+            {
+                Executable = this.ResolveSourcePath(id, step.Executable),
+                WorkingDirectory = this.ResolveSourcePath(id, step.WorkingDirectory),
+                Environment = WithSourceEnvironment(step.Environment, source)
+            }
+            : step;
 
     public LinkedGroupFile? GetGroupFile(string? id)
         => FindLinkedSource(Volatile.Read(ref this._snapshot).Sources, id)?.Status;
@@ -102,12 +136,16 @@ public sealed class CatalogStore
         }
     }
 
-    public Task<Catalog> CommitAsync(string? ownerId, Func<Catalog, Catalog> edit,
-        CancellationToken cancellationToken = default, Catalog? expectedSource = null)
+    public Task<Catalog> CommitAsync(
+        string? ownerId,
+        Func<Catalog, Catalog> edit,
+        CancellationToken cancellationToken = default,
+        Catalog? expectedSource = null)
         => this.CommitScopedAsync(ownerId, edit, cancellationToken, expectedSource);
 
     public async Task<ImmutableArray<CatalogSaveResult>> CommitBatchAsync(
-        IReadOnlyList<CatalogDocumentEdit> edits, CancellationToken cancellationToken = default)
+        IReadOnlyList<CatalogDocumentEdit> edits,
+        CancellationToken cancellationToken = default)
     {
         var results = ImmutableArray.CreateBuilder<CatalogSaveResult>(edits.Count);
         await this._writer.WaitAsync(cancellationToken);
@@ -125,8 +163,17 @@ public sealed class CatalogStore
                     results.Add(new(path, null));
                 }
                 catch (Exception error) when (IsSourceFailure(error) ||
-                                                    error is ArgumentException or InvalidOperationException or KeyNotFoundException)
+                                              error is ArgumentException or InvalidOperationException or KeyNotFoundException)
                 {
+                    if (error is not (IOException or UnauthorizedAccessException))
+                    {
+                        this._logger?.LogWarning(
+                            "Catalog batch edit rejected ({ErrorType}, {ErrorCode})",
+                            error.GetType().Name,
+                            error.HResult
+                        );
+                    }
+
                     results.Add(new(path, error.Message));
                 }
             }
@@ -148,57 +195,82 @@ public sealed class CatalogStore
         return results.ToImmutable();
     }
 
-    public Task<Catalog> CopyEntryAsync(string entryId, string? destinationGroupId,
-        CancellationToken cancellationToken = default)
+    public Task<Catalog> CopyEntryAsync(string entryId, string? destinationGroupId, CancellationToken cancellationToken = default)
     {
-        return this.CommitScopedAsync(destinationGroupId, destination =>
-        {
-            var entry = this.Current.Applications.Single(entry =>
-                StringComparer.OrdinalIgnoreCase.Equals(entry.Id, entryId));
-            if (entry.TargetId is { } target && !destination.Applications.Any(item =>
-                    StringComparer.OrdinalIgnoreCase.Equals(item.Id, target)))
+        return this.CommitScopedAsync(
+            destinationGroupId,
+            destination =>
             {
-                throw new InvalidOperationException("The link target must be in the destination document.");
-            }
-
-            var original = entry with { GroupBehavior = (entry.GroupBehavior ?? new()) with { GroupId = destinationGroupId } };
-            var copy = CatalogEdits.CopyEntry(new([], [original]), original.Id).Applications[^1];
-            if (this.GetGroupFile(destinationGroupId) is not null)
-            {
-                copy = copy with
+                var entry = this.Current.Applications.Single(entry => StringComparer.OrdinalIgnoreCase.Equals(entry.Id, entryId));
+                if (entry.TargetId is { } target &&
+                    !destination.Applications.Any(item => StringComparer.OrdinalIgnoreCase.Equals(item.Id, target)))
                 {
-                    PreparationSteps = copy.PreparationSteps.IsDefault ? [] : copy.PreparationSteps.Select(static step =>
-                        string.IsNullOrWhiteSpace(step.WorkingDirectory)
-                            ? step with { WorkingDirectory = ConfigDirectoryToken } : step).ToImmutableArray(),
-                    LaunchStep = copy.LaunchStep is { } launch && string.IsNullOrWhiteSpace(launch.WorkingDirectory)
-                        ? launch with { WorkingDirectory = ConfigDirectoryToken } : copy.LaunchStep
-                };
-            }
-            else if (this.GetGroupFile(entryId) is not null)
-            {
-                copy = copy with
-                {
-                    PreparationSteps = copy.PreparationSteps.IsDefault ? [] : copy.PreparationSteps.Select(step =>
-                        step with { WorkingDirectory = this.ResolveSourcePath(entryId, step.WorkingDirectory) }).ToImmutableArray(),
-                    LaunchStep = copy.LaunchStep is { } launch ? launch with
-                    {
-                        Executable = this.ResolveSourcePath(entryId, launch.Executable),
-                        WorkingDirectory = this.ResolveSourcePath(entryId, launch.WorkingDirectory)
-                    } : null,
-                    LogWatch = copy.LogWatch is { } watch ? watch with
-                    {
-                        Folder = this.ResolveSourcePath(entryId, watch.Folder)!
-                    } : null
-                };
-            }
+                    throw new InvalidOperationException("The link target must be in the destination document.");
+                }
 
-            return CatalogEdits.SaveEntry(destination, copy);
-        }, cancellationToken);
+                var original = entry with
+                {
+                    GroupBehavior = (entry.GroupBehavior ?? new()) with { GroupId = destinationGroupId }
+                };
+                var copy = CatalogEdits.CopyEntry(new([], [original]), original.Id).Applications[^1];
+                if (this.GetGroupFile(destinationGroupId) is not null)
+                {
+                    copy = copy with
+                    {
+                        PreparationSteps
+                        = copy.PreparationSteps.IsDefault
+                            ? []
+                            : copy.PreparationSteps.Select(static step
+                                    => string.IsNullOrWhiteSpace(step.WorkingDirectory)
+                                        ? step with { WorkingDirectory = ConfigDirectoryToken }
+                                        : step
+                                )
+                                .ToImmutableArray(),
+                        LaunchStep = copy.LaunchStep is { } launch && string.IsNullOrWhiteSpace(launch.WorkingDirectory)
+                            ? launch with { WorkingDirectory = ConfigDirectoryToken }
+                            : copy.LaunchStep
+                    };
+                }
+                else if (this.GetGroupFile(entryId) is not null)
+                {
+                    copy = copy with
+                    {
+                        PreparationSteps
+                        = copy.PreparationSteps.IsDefault
+                            ? []
+                            : copy.PreparationSteps.Select(step => step with
+                                    {
+                                        WorkingDirectory = this.ResolveSourcePath(entryId, step.WorkingDirectory)
+                                    }
+                                )
+                                .ToImmutableArray(),
+                        LaunchStep = copy.LaunchStep is { } launch
+                            ? launch with
+                            {
+                                Executable = this.ResolveSourcePath(entryId, launch.Executable),
+                                WorkingDirectory = this.ResolveSourcePath(entryId, launch.WorkingDirectory)
+                            }
+                            : null,
+                        LogWatch = copy.LogWatch is { } watch
+                            ? watch with { Folder = this.ResolveSourcePath(entryId, watch.Folder)! }
+                            : null
+                    };
+                }
+
+                return CatalogEdits.SaveEntry(destination, copy);
+            },
+            cancellationToken
+        );
     }
 
-    internal async Task ChangeGroupFileAsync(Guid registrationId, bool reload,
-        Func<Catalog?, Func<Task>, Task> transition, CancellationToken cancellationToken,
-        string? newNamespace = null, Group? updatedRoot = null, Catalog? expectedSource = null)
+    internal async Task ChangeGroupFileAsync(
+        Guid registrationId,
+        bool reload,
+        Func<Catalog?, Func<Task>, Task> transition,
+        CancellationToken cancellationToken,
+        string? newNamespace = null,
+        Group? updatedRoot = null,
+        Catalog? expectedSource = null)
     {
         await this._writer.WaitAsync(cancellationToken);
         try
@@ -207,13 +279,23 @@ public sealed class CatalogStore
                            throw new KeyNotFoundException("The group file is not registered.");
             if (expectedSource is not null && !ReferenceEquals(expectedSource, existing.Projection))
             {
-                throw new InvalidOperationException("This group was updated after the editor opened. Reopen the editor before saving.");
+                throw new InvalidOperationException(
+                    "This group was updated after the editor opened. Reopen the editor before saving."
+                );
             }
 
             var changesNamespace = false;
             LinkedCatalog? replacement = reload
-                ? (await this.LoadAsync(new(this.ResolvePath(existing.ReferencePath)), existing.ReferencePath,
-                    existing.Permanent, existing, cancellationToken)) with { RegistrationId = registrationId }
+                ? (await this.LoadAsync(
+                        new(this.ResolvePath(existing.ReferencePath), this._logger),
+                        existing.ReferencePath,
+                        existing.Permanent,
+                        existing,
+                        cancellationToken
+                    )) with
+                    {
+                        RegistrationId = registrationId
+                    }
                 : null;
             if (newNamespace is not null)
             {
@@ -228,15 +310,14 @@ public sealed class CatalogStore
                     edited = CatalogEdits.SaveGroup(edited, updatedRoot with { Id = CatalogIds.Local(updatedRoot.Id) }, root.Id);
                 }
 
-                var document = source
-                    with
-                    {
-                        Namespace = ns,
-                        Groups = edited.Groups,
-                        Applications = changesNamespace
-                            ? edited.Applications.Select(static entry => entry with { }).ToImmutableArray()
-                            : edited.Applications
-                    };
+                var document = source with
+                {
+                    Namespace = ns,
+                    Groups = edited.Groups,
+                    Applications = changesNamespace
+                        ? edited.Applications.Select(static entry => entry with { }).ToImmutableArray()
+                        : edited.Applications
+                };
                 var projection = LinkedCatalog.Project(document);
                 this.ValidateLink(existing.Store, document, projection, existing);
                 replacement = existing with { Document = document, Projection = projection };
@@ -259,8 +340,11 @@ public sealed class CatalogStore
                     EnsureCurrent(replacement);
                     if (newNamespace is not null)
                     {
-                        await existing.Store.SaveAsync(replacement.Document!, cancellationToken,
-                            beforeReplace: () => EnsureCurrent(existing));
+                        await existing.Store.SaveAsync(
+                            replacement.Document!,
+                            cancellationToken,
+                            beforeReplace: () => EnsureCurrent(existing)
+                        );
                         replacement = replacement with { Stamp = existing.Store.ReadStamp() };
                     }
                 }
@@ -290,7 +374,7 @@ public sealed class CatalogStore
         await this._writer.WaitAsync(cancellationToken);
         try
         {
-            var source = new CatalogDocumentStore(this.ResolvePath(path));
+            var source = new CatalogDocumentStore(this.ResolvePath(path), this._logger);
             var existing = this._links.FirstOrDefault(link => SamePath(link.Store.Path, source.Path));
             if (existing is not null && (!permanent || existing.Permanent))
             {
@@ -317,9 +401,13 @@ public sealed class CatalogStore
         this.Committed?.Invoke();
     }
 
-    public async Task CreateGroupFileAsync(string path, string name, string? groupNamespace = null, CancellationToken cancellationToken = default)
+    public async Task CreateGroupFileAsync(
+        string path,
+        string name,
+        string? groupNamespace = null,
+        CancellationToken cancellationToken = default)
     {
-        var source = new CatalogDocumentStore(this.ResolvePath(path));
+        var source = new CatalogDocumentStore(this.ResolvePath(path), this._logger);
         var group = new Group(Guid.NewGuid().ToString("N"), name, null, []);
         var document = new CatalogDocument([group], [], string.IsNullOrWhiteSpace(groupNamespace) ? null : groupNamespace);
         var projection = LinkedCatalog.Project(document);
@@ -328,7 +416,15 @@ public sealed class CatalogStore
         {
             this.ValidateLink(source, document, projection, null);
             await source.SaveAsync(document, cancellationToken, overwrite: false);
-            var linked = new LinkedCatalog(source, path, true, document, projection, source.ReadStamp(), null);
+            var linked = new LinkedCatalog(
+                source,
+                path,
+                true,
+                document,
+                projection,
+                source.ReadStamp(),
+                null
+            );
             var links = this._links.Add(linked);
             try
             {
@@ -336,7 +432,10 @@ public sealed class CatalogStore
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                throw new IOException($"The group file was created at '{source.Path}', but its reference could not be saved.", error);
+                throw new IOException(
+                    $"The group file was created at '{source.Path}', but its reference could not be saved.",
+                    error
+                );
             }
 
             this._links = links;
@@ -356,7 +455,9 @@ public sealed class CatalogStore
     public Task DeleteGroupAsync(string id, CancellationToken cancellationToken = default)
         => this.DeleteGroupAsync(id, static (_, publish) => publish(), cancellationToken);
 
-    internal async Task DeleteGroupAsync(string id, Func<Catalog?, Func<Task>, Task> transition,
+    internal async Task DeleteGroupAsync(
+        string id,
+        Func<Catalog?, Func<Task>, Task> transition,
         CancellationToken cancellationToken)
     {
         await this._writer.WaitAsync(cancellationToken);
@@ -365,14 +466,19 @@ public sealed class CatalogStore
             var linked = this.FindOwner(id);
             var previous = linked?.Projection ?? this._document.Definitions;
             if (linked is not null && StringComparer.OrdinalIgnoreCase.Equals(
-                    previous.Groups.Single(static group => group.GroupBehavior?.GroupId is null).Id, id))
+                    previous.Groups.Single(static group => group.GroupBehavior?.GroupId is null).Id,
+                    id
+                ))
             {
-                await transition(previous, async () =>
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    await this.RemoveGroupFileAsync(linked, cancellationToken);
-                    this.Publish();
-                });
+                await transition(
+                    previous,
+                    async () =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        await this.RemoveGroupFileAsync(linked, cancellationToken);
+                        this.Publish();
+                    }
+                );
             }
             else
             {
@@ -382,18 +488,20 @@ public sealed class CatalogStore
                 }
 
                 var edited = CatalogEdits.DeleteGroup(previous, id);
-                var remaining = edited.Applications.Select(static entry => entry.Id)
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var remaining = edited.Applications.Select(static entry => entry.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var removed = previous with
                 {
                     Applications = previous.Applications.RemoveAll(entry => remaining.Contains(entry.Id))
                 };
-                await transition(removed, async () =>
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    await this.SaveEditAsync(linked, _ => edited, cancellationToken);
-                    this.Publish();
-                });
+                await transition(
+                    removed,
+                    async () =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        await this.SaveEditAsync(linked, _ => edited, cancellationToken);
+                        this.Publish();
+                    }
+                );
             }
         }
         finally
@@ -404,8 +512,11 @@ public sealed class CatalogStore
         this.Committed?.Invoke();
     }
 
-    private async Task<Catalog> CommitScopedAsync(string? ownerId, Func<Catalog, Catalog> edit,
-        CancellationToken cancellationToken, Catalog? expectedSource = null)
+    private async Task<Catalog> CommitScopedAsync(
+        string? ownerId,
+        Func<Catalog, Catalog> edit,
+        CancellationToken cancellationToken,
+        Catalog? expectedSource = null)
     {
         Catalog snapshot;
         await this._writer.WaitAsync(cancellationToken);
@@ -414,7 +525,9 @@ public sealed class CatalogStore
             var link = this.FindOwner(ownerId);
             if (link is not null && expectedSource is not null && !ReferenceEquals(expectedSource, link.Projection))
             {
-                throw new InvalidOperationException("This group was updated after the editor opened. Reopen the editor before saving.");
+                throw new InvalidOperationException(
+                    "This group was updated after the editor opened. Reopen the editor before saving."
+                );
             }
 
             await this.SaveEditAsync(link, edit, cancellationToken);
@@ -460,8 +573,11 @@ public sealed class CatalogStore
         var edited = CatalogEntryIdentity.Preserve(previous, edit(previous));
         var sourceDocument = linked.Document!;
         var prefix = sourceDocument.Namespace is { } ns ? ns + ":" : null;
+
         string LocalId(string id) => prefix is not null && id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-            ? id[prefix.Length..] : id;
+            ? id[prefix.Length..]
+            : id;
+
         var local = prefix is null ? edited : LinkedCatalog.Map(edited, LocalId);
         var document = sourceDocument with { Groups = local.Groups, Applications = local.Applications };
         var projection = LinkedCatalog.Project(document);
@@ -474,10 +590,10 @@ public sealed class CatalogStore
         }
 
         await linked.Store.SaveAsync(document, cancellationToken, beforeReplace: () => EnsureCurrent(linked));
-        this._links = this._links.Replace(linked, linked with
-        {
-            Document = document, Projection = projection, Stamp = linked.Store.ReadStamp()
-        });
+        this._links = this._links.Replace(
+            linked,
+            linked with { Document = document, Projection = projection, Stamp = linked.Store.ReadStamp() }
+        );
     }
 
     private async Task RemoveGroupFileAsync(LinkedCatalog linked, CancellationToken cancellationToken)
@@ -496,14 +612,19 @@ public sealed class CatalogStore
         var document = this._document with
         {
             GroupReferences = links.Where(static link => link.Permanent)
-                .Select(static link => new GroupFileReference(link.ReferencePath)).ToImmutableArray()
+                .Select(static link => new GroupFileReference(link.ReferencePath))
+                .ToImmutableArray()
         };
         await this._source.SaveAsync(document, cancellationToken);
         this._document = document;
     }
 
-    private async Task<LinkedCatalog> LoadAsync(CatalogDocumentStore source, string reference, bool permanent,
-        LinkedCatalog? replacing, CancellationToken cancellationToken)
+    private async Task<LinkedCatalog> LoadAsync(
+        CatalogDocumentStore source,
+        string reference,
+        bool permanent,
+        LinkedCatalog? replacing,
+        CancellationToken cancellationToken)
     {
         var stamp = source.ReadStamp();
         var document = await source.ReadAsync(cancellationToken);
@@ -514,19 +635,30 @@ public sealed class CatalogStore
             throw new IOException($"'{source.Path}' changed while it was being read.");
         }
 
-        return new(source, reference, permanent, document, projection, stamp, null);
+        return new(
+            source,
+            reference,
+            permanent,
+            document,
+            projection,
+            stamp,
+            null
+        );
     }
 
     private void ValidateLink(CatalogDocumentStore source, CatalogDocument document, Catalog projection, LinkedCatalog? replacing)
     {
-        if (SamePath(this._source.Path, source.Path) || this._links.Any(link =>
-                link != replacing && (replacing is null || link.Projection is not null) && SamePath(link.Store.Path, source.Path)))
+        if (SamePath(this._source.Path, source.Path) || this._links.Any(link
+                => link != replacing && (replacing is null || link.Projection is not null) &&
+                   SamePath(link.Store.Path, source.Path)
+            ))
         {
             throw new InvalidDataException("This catalog path is already registered.");
         }
 
-        if (document.Namespace is { } ns && this._links.Any(link =>
-                link != replacing && StringComparer.OrdinalIgnoreCase.Equals(link.Document?.Namespace, ns)))
+        if (document.Namespace is { } ns && this._links.Any(link
+                => link != replacing && StringComparer.OrdinalIgnoreCase.Equals(link.Document?.Namespace, ns)
+            ))
         {
             throw new InvalidDataException($"The namespace '{document.Namespace}' is already registered.");
         }
@@ -535,7 +667,10 @@ public sealed class CatalogStore
         ValidateDistinctDocuments(projection, this._document.Definitions);
     }
 
-    private static void ValidateDistinctDocuments(Catalog candidate, ImmutableArray<LinkedCatalog> links, LinkedCatalog? replacing)
+    private static void ValidateDistinctDocuments(
+        Catalog candidate,
+        ImmutableArray<LinkedCatalog> links,
+        LinkedCatalog? replacing)
     {
         foreach (var link in links)
         {
@@ -548,7 +683,9 @@ public sealed class CatalogStore
 
     private static void ValidateDistinctDocuments(Catalog candidate, Catalog other)
     {
-        var collision = DefinitionIds(candidate).Intersect(DefinitionIds(other), StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+        var collision = DefinitionIds(candidate)
+            .Intersect(DefinitionIds(other), StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
         if (collision is not null)
         {
             throw new InvalidDataException($"The ID '{collision}' is already registered.");
@@ -556,8 +693,11 @@ public sealed class CatalogStore
     }
 
     private static LinkedCatalog? FindLinkedSource(ImmutableArray<LinkedCatalog> links, string? id)
-        => id is null ? null : links.FirstOrDefault(link => link.Projection is { } projection &&
-            DefinitionIds(projection).Contains(id, StringComparer.OrdinalIgnoreCase));
+        => id is null
+            ? null
+            : links.FirstOrDefault(link
+                => link.Projection is { } projection && DefinitionIds(projection).Contains(id, StringComparer.OrdinalIgnoreCase)
+            );
 
     private static IEnumerable<string> DefinitionIds(Catalog catalog)
         => catalog.Groups.Select(static group => group.Id).Concat(catalog.Applications.Select(static entry => entry.Id));
@@ -577,18 +717,28 @@ public sealed class CatalogStore
         var loaded = this._links.Where(static link => link.Projection is not null).ToArray();
         var catalog = new Catalog(
             this._document.Groups.AddRange(loaded.SelectMany(static link => link.Projection!.Groups)),
-            this._document.Applications.AddRange(loaded.SelectMany(static link => link.Projection!.Applications)));
-        Volatile.Write(ref this._snapshot,
-            new(catalog, this._document.Definitions, this._links.Select(static link => link.Status).ToImmutableArray(), this._links));
+            this._document.Applications.AddRange(loaded.SelectMany(static link => link.Projection!.Applications))
+        );
+        Volatile.Write(
+            ref this._snapshot,
+            new(
+                catalog,
+                this._document.Definitions,
+                this._links.Select(static link => link.Status).ToImmutableArray(),
+                this._links
+            )
+        );
     }
 
     private static bool SamePath(string first, string second) => StringComparer.OrdinalIgnoreCase.Equals(first, second);
 
     private static ImmutableDictionary<string, string> WithSourceEnvironment(
-        ImmutableDictionary<string, string>? environment, LinkedGroupFile source)
+        ImmutableDictionary<string, string>? environment,
+        LinkedGroupFile source)
         => (environment ?? ImmutableDictionary<string, string>.Empty)
-            .RemoveRange(environment?.Keys.Where(static key =>
-                StringComparer.OrdinalIgnoreCase.Equals(key, ConfigDirectoryVariable)) ?? [])
+            .RemoveRange(
+                environment?.Keys.Where(static key => StringComparer.OrdinalIgnoreCase.Equals(key, ConfigDirectoryVariable)) ?? []
+            )
             .Add(ConfigDirectoryVariable, Path.GetDirectoryName(source.Path)!);
 
     private static void EnsureCurrent(LinkedCatalog linked)
@@ -599,10 +749,12 @@ public sealed class CatalogStore
         }
     }
 
-    private static bool IsSourceFailure(Exception error) =>
-        error is IOException or UnauthorizedAccessException or JsonException or CatalogValidationException or InvalidDataException;
+    private static bool IsSourceFailure(Exception error) => error is IOException or UnauthorizedAccessException or JsonException
+        or CatalogValidationException or InvalidDataException;
 
-    private sealed record Snapshot(Catalog Catalog, Catalog Primary, ImmutableArray<LinkedGroupFile> Links, ImmutableArray<LinkedCatalog> Sources);
+    private sealed record Snapshot(
+        Catalog Catalog,
+        Catalog Primary,
+        ImmutableArray<LinkedGroupFile> Links,
+        ImmutableArray<LinkedCatalog> Sources);
 }
-
-

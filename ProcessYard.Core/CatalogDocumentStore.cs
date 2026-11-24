@@ -1,8 +1,9 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 
 namespace ProcessYard.Core;
 
-internal sealed class CatalogDocumentStore(string path)
+internal sealed class CatalogDocumentStore(string path, ILogger<CatalogStore>? logger = null)
 {
     private const string TemporaryFilePrefix = ".process-yard-";
     private const string TemporaryFileExtension = ".tmp";
@@ -13,8 +14,13 @@ internal sealed class CatalogDocumentStore(string path)
     internal async Task<CatalogDocument> ReadAsync(CancellationToken cancellationToken)
     {
         await using var input = new FileStream(
-            this.Path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
-            FileBufferSizeBytes, FileOptions.Asynchronous);
+            this.Path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read | FileShare.Delete,
+            FileBufferSizeBytes,
+            FileOptions.Asynchronous
+        );
         return await JsonSerializer.DeserializeAsync(input, CatalogDocumentJson.Default.CatalogDocument, cancellationToken) ??
                throw new JsonException("Catalog cannot be null.");
     }
@@ -25,8 +31,11 @@ internal sealed class CatalogDocumentStore(string path)
         return file.Exists ? (file.Length, file.LastWriteTimeUtc) : null;
     }
 
-    internal async Task SaveAsync(CatalogDocument document, CancellationToken cancellationToken,
-        bool overwrite = true, Action? beforeReplace = null)
+    internal async Task SaveAsync(
+        CatalogDocument document,
+        CancellationToken cancellationToken,
+        bool overwrite = true,
+        Action? beforeReplace = null)
     {
         var directory = System.IO.Path.GetDirectoryName(this.Path)!;
         Directory.CreateDirectory(directory);
@@ -34,16 +43,32 @@ internal sealed class CatalogDocumentStore(string path)
         try
         {
             await using (var output = new FileStream(
-                             temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                             FileBufferSizeBytes, FileOptions.Asynchronous))
+                             temporary,
+                             FileMode.CreateNew,
+                             FileAccess.Write,
+                             FileShare.None,
+                             FileBufferSizeBytes,
+                             FileOptions.Asynchronous
+                         ))
             {
-                await JsonSerializer.SerializeAsync(output, document, CatalogDocumentJson.Default.CatalogDocument, cancellationToken);
+                await JsonSerializer.SerializeAsync(
+                    output,
+                    document,
+                    CatalogDocumentJson.Default.CatalogDocument,
+                    cancellationToken
+                );
                 output.Flush(flushToDisk: true);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
             beforeReplace?.Invoke();
             File.Move(temporary, this.Path, overwrite);
+            logger?.LogInformation("Catalog document saved");
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logger?.LogError("Catalog document save failed ({ErrorCode})", exception.HResult);
+            throw;
         }
         finally
         {

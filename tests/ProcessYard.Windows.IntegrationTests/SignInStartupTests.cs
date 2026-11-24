@@ -39,7 +39,10 @@ public sealed class SignInStartupTests
         }
         else
         {
-            Assert.Contains(status.State, new[] { "enabled", "enabled-with-elevation", "disabled", "moved", "pending-elevation" });
+            Assert.Contains(
+                status.State,
+                new[] { "enabled", "enabled-with-elevation", "disabled", "moved", "pending-elevation" }
+            );
             Assert.Null(status.Detail);
         }
     }

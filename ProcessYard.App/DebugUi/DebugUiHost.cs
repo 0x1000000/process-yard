@@ -15,9 +15,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
-using ProcessYard.Core;
-using ProcessYard.Core.Preferences;
-using ProcessYard.Core.Runtime;
 
 namespace ProcessYard.App.DebugUi;
 
@@ -82,9 +79,7 @@ internal sealed class DebugUiHost(string profile, byte[] credential) : IDisposab
             normal.StartsWith(path + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
             !File.Exists(Path.Combine(path, ProfileMarkerFile)))
         {
-            throw new InvalidOperationException(
-                $"Debug UI requires a dedicated directory marked with {ProfileMarkerFile}."
-            );
+            throw new InvalidOperationException($"Debug UI requires a dedicated directory marked with {ProfileMarkerFile}.");
         }
 
         for (var ancestor = directory; ancestor is not null; ancestor = ancestor.Parent)
@@ -98,12 +93,6 @@ internal sealed class DebugUiHost(string profile, byte[] credential) : IDisposab
         if (directory.EnumerateFileSystemInfos().Any(static item => (item.Attributes & FileAttributes.ReparsePoint) != 0))
         {
             throw new InvalidOperationException("Debug profile files must not use reparse points.");
-        }
-
-        var settings = ManagerSettingsStore.OpenAsync(ManagerSession.SettingsPath(path)).GetAwaiter().GetResult();
-        if (settings.DefinitionPath is not null)
-        {
-            throw new InvalidOperationException($"The debug profile must use its own {ProfileFileNames.Catalog} catalog.");
         }
 
         return new(path, Encoding.ASCII.GetBytes(BearerPrefix + token));
@@ -137,10 +126,13 @@ internal sealed class DebugUiHost(string profile, byte[] credential) : IDisposab
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(ShutdownTimeoutSeconds));
         // The desktop dispatcher has stopped. Run host cleanup without its synchronization context.
         Task.Run(async () =>
-        {
-            await host.StopAsync(deadline.Token);
-            await host.DisposeAsync();
-        }).GetAwaiter().GetResult();
+                {
+                    await host.StopAsync(deadline.Token);
+                    await host.DisposeAsync();
+                }
+            )
+            .GetAwaiter()
+            .GetResult();
     }
 
     private async Task HandleAsync(HttpContext context)
@@ -298,7 +290,8 @@ internal sealed class DebugUiHost(string profile, byte[] credential) : IDisposab
             case (ToggleOperation, Expander expander):
                 expander.IsExpanded = !expander.IsExpanded;
                 return true;
-            case (EditOperation, TextBox field) when !field.IsReadOnly && field.PasswordChar == default && action.Text is not null:
+            case (EditOperation, TextBox field)
+                when !field.IsReadOnly && field.PasswordChar == default && action.Text is not null:
                 field.Text = action.Text;
                 return true;
             case (OpenOperation, ComboBox choice):

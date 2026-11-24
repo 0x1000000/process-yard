@@ -74,7 +74,8 @@ public static partial class CatalogValidation
             }
 
             if (!string.IsNullOrEmpty(entry.Url) && (!Uri.TryCreate(entry.Url, UriKind.Absolute, out var url) ||
-                                                     (url.Scheme != Uri.UriSchemeHttp && url.Scheme != Uri.UriSchemeHttps) || string.IsNullOrEmpty(url.Host)))
+                                                     (url.Scheme != Uri.UriSchemeHttp && url.Scheme != Uri.UriSchemeHttps) ||
+                                                     string.IsNullOrEmpty(url.Host)))
             {
                 Error(field + ".url", "An absolute HTTP or HTTPS URL is required.");
             }
@@ -235,10 +236,14 @@ public static partial class CatalogValidation
                 Error(field + ".id", "Supply an ASCII watch ID.");
             }
 
-            var sourcePath = allowSourcePaths &&
-                             (watch.Folder == CatalogStore.ConfigDirectoryToken ||
-                              watch.Folder?.StartsWith(CatalogStore.ConfigDirectoryToken + "/", StringComparison.OrdinalIgnoreCase) == true ||
-                              watch.Folder?.StartsWith(CatalogStore.ConfigDirectoryToken + "\\", StringComparison.OrdinalIgnoreCase) == true);
+            var sourcePath = allowSourcePaths && (watch.Folder == CatalogStore.ConfigDirectoryToken ||
+                                                  watch.Folder?.StartsWith(
+                                                      CatalogStore.ConfigDirectoryToken + "/",
+                                                      StringComparison.OrdinalIgnoreCase
+                                                  ) == true || watch.Folder?.StartsWith(
+                                                      CatalogStore.ConfigDirectoryToken + "\\",
+                                                      StringComparison.OrdinalIgnoreCase
+                                                  ) == true);
             if (string.IsNullOrWhiteSpace(watch.Folder) || (!sourcePath && !Path.IsPathFullyQualified(watch.Folder)) ||
                 watch.Folder.Contains('*') || watch.Folder.Contains('?'))
             {

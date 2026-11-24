@@ -24,7 +24,12 @@ internal static class DiscoveryRoutes
 
     private static readonly Operation[] CatalogOperations =
     [
-        new(HttpMethods.Get, AutomationPaths.ManagedApps, "List applications and links", [StatusCodes.Status200OK, StatusCodes.Status401Unauthorized]),
+        new(
+            HttpMethods.Get,
+            AutomationPaths.ManagedApps,
+            "List applications and links",
+            [StatusCodes.Status200OK, StatusCodes.Status401Unauthorized]
+        ),
         new(
             HttpMethods.Get,
             AutomationPaths.ManagedApps + AutomationPaths.ManagedApp,
@@ -47,28 +52,40 @@ internal static class DiscoveryRoutes
             HttpMethods.Post,
             AutomationPaths.ManagedApps + AutomationPaths.Start,
             "Start an application or link",
-            [StatusCodes.Status200OK, StatusCodes.Status202Accepted, StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict],
+            [
+                StatusCodes.Status200OK, StatusCodes.Status202Accepted, StatusCodes.Status400BadRequest,
+                StatusCodes.Status401Unauthorized, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict
+            ],
             [Wait]
         ),
         new(
             HttpMethods.Post,
             AutomationPaths.ManagedApps + AutomationPaths.Stop,
             "Stop an application or link",
-            [StatusCodes.Status200OK, StatusCodes.Status202Accepted, StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status404NotFound],
+            [
+                StatusCodes.Status200OK, StatusCodes.Status202Accepted, StatusCodes.Status400BadRequest,
+                StatusCodes.Status401Unauthorized, StatusCodes.Status404NotFound
+            ],
             [Wait]
         ),
         new(
             HttpMethods.Post,
             AutomationPaths.ManagedApps + AutomationPaths.Restart,
             "Restart an application or link",
-            [StatusCodes.Status200OK, StatusCodes.Status202Accepted, StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict],
+            [
+                StatusCodes.Status200OK, StatusCodes.Status202Accepted, StatusCodes.Status400BadRequest,
+                StatusCodes.Status401Unauthorized, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict
+            ],
             [Wait]
         ),
         new(
             HttpMethods.Get,
             AutomationPaths.ManagedApps + AutomationPaths.StepOutput,
             "Read console output",
-            [StatusCodes.Status200OK, StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status404NotFound],
+            [
+                StatusCodes.Status200OK, StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized,
+                StatusCodes.Status404NotFound
+            ],
             [
                 new(AutomationParameterNames.After, 0, long.MaxValue, null, "Exclusive output sequence."),
                 new(
@@ -84,7 +101,10 @@ internal static class DiscoveryRoutes
             HttpMethods.Get,
             AutomationPaths.ManagedApps + AutomationPaths.LogOutput,
             "Read watched file output",
-            [StatusCodes.Status200OK, StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status404NotFound],
+            [
+                StatusCodes.Status200OK, StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized,
+                StatusCodes.Status404NotFound
+            ],
             [
                 new(
                     AutomationParameterNames.MaxLines,
@@ -245,16 +265,16 @@ internal static class DiscoveryRoutes
     {
         var page = new StringBuilder(
             $$"""
-            <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-            <title>{{AutomationTitle}}</title>
-            <style>
-            html{color-scheme:light dark}body{max-width:60rem;margin:3rem auto;padding:0 1rem;font:1rem system-ui}
-            section{border-block-start:1px solid GrayText;padding-block:1rem}code{overflow-wrap:anywhere}
-            </style>
-            <main><h1>{{AutomationTitle}}</h1>
-            <p>Send the configured bearer credential in the Authorization request header.</p>
-            <p><a href="{{OpenApiPathPrefix}}{{DocumentVersion}}{{OpenApiPathSuffix}}">OpenAPI document</a> · <code>{{HttpMethods.Post}} {{AutomationPaths.Mcp}}</code></p>
-            """
+              <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+              <title>{{AutomationTitle}}</title>
+              <style>
+              html{color-scheme:light dark}body{max-width:60rem;margin:3rem auto;padding:0 1rem;font:1rem system-ui}
+              section{border-block-start:1px solid GrayText;padding-block:1rem}code{overflow-wrap:anywhere}
+              </style>
+              <main><h1>{{AutomationTitle}}</h1>
+              <p>Send the configured bearer credential in the Authorization request header.</p>
+              <p><a href="{{OpenApiPathPrefix}}{{DocumentVersion}}{{OpenApiPathSuffix}}">OpenAPI document</a> · <code>{{HttpMethods.Post}} {{AutomationPaths.Mcp}}</code></p>
+              """
         );
         var encoder = HtmlEncoder.Default;
         foreach (var operation in operations)

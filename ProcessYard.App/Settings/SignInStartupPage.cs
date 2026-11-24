@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Microsoft.Extensions.Logging;
 using ProcessYard.App.Workspace;
 using ProcessYard.Windows.Startup;
 
@@ -8,7 +9,7 @@ namespace ProcessYard.App.Settings;
 
 internal sealed class SignInStartupPage : WorkspacePage
 {
-    internal SignInStartupPage(string executable)
+    internal SignInStartupPage(string executable, ILogger<SignInStartupPage>? logger = null)
     {
         var startup = new CheckBox { Content = "Start ProcessYard when I sign in", IsEnabled = false };
         var elevate = new CheckBox { Content = "Run as administrator", IsEnabled = false };
@@ -18,13 +19,12 @@ internal sealed class SignInStartupPage : WorkspacePage
         var isElevated = SignInStartup.IsProcessElevated();
         var elevationHint = new TextBlock
         {
-            Text = SignInStartup.AdministratorRequiredMessage,
-            TextWrapping = TextWrapping.Wrap,
-            IsVisible = !isElevated
+            Text = SignInStartup.AdministratorRequiredMessage, TextWrapping = TextWrapping.Wrap, IsVisible = !isElevated
         };
         var replacementHint = new TextBlock
         {
-            Text = "Someone with write access could replace this executable. If administrator startup is enabled, Windows would run the replacement as administrator when you sign in.",
+            Text
+                = "Someone with write access could replace this executable. If administrator startup is enabled, Windows would run the replacement as administrator when you sign in.",
             TextWrapping = TextWrapping.Wrap,
             IsVisible = !SignInStartup.IsInstallationProtected(executable)
         };
@@ -44,7 +44,10 @@ internal sealed class SignInStartupPage : WorkspacePage
                     Spacing = 4,
                     Children =
                     {
-                        FieldLabel.WithHelp(elevate, "Start ProcessYard with administrator privileges at sign-in."),
+                        FieldLabel.WithHelp(
+                            elevate,
+                            "Start ProcessYard with administrator privileges at sign-in."
+                        ),
                         elevationHint,
                         replacementHint
                     }
@@ -61,12 +64,18 @@ internal sealed class SignInStartupPage : WorkspacePage
         apply.Click += async (_, _) =>
         {
             var enabled = startup.IsChecked == true;
-            await UpdateAsync(() => SignInStartup.ApplyAsync(
-                enabled, enabled && elevate.IsChecked == true, executable, currentState == SignInStartupStates.EnabledWithElevation
-            ));
+            await UpdateAsync(
+                () => SignInStartup.ApplyAsync(
+                    enabled,
+                    enabled && elevate.IsChecked == true,
+                    executable,
+                    currentState == SignInStartupStates.EnabledWithElevation
+                ),
+                applying: true
+            );
         };
 
-        async Task UpdateAsync(Func<Task<SignInStartupStatus>> action)
+        async Task UpdateAsync(Func<Task<SignInStartupStatus>> action, bool applying = false)
         {
             if (busy)
             {
@@ -77,6 +86,19 @@ internal sealed class SignInStartupPage : WorkspacePage
             UpdateControls();
             var result = await action();
             var failed = result.State == SignInStartupStates.Unavailable;
+            if (applying)
+            {
+                logger?.Log(
+                    failed ? LogLevel.Error : LogLevel.Information,
+                    "Windows sign-in configuration result {State}",
+                    result.State
+                );
+            }
+            else if (failed)
+            {
+                logger?.LogWarning("Windows sign-in configuration could not be inspected");
+            }
+
             if (!failed)
             {
                 currentState = result.State;
@@ -88,7 +110,8 @@ internal sealed class SignInStartupPage : WorkspacePage
             status.Text = result.State switch
             {
                 SignInStartupStates.PendingElevation => "Select Apply to update the existing administrator startup entry.",
-                SignInStartupStates.Moved => "The startup entry points to another installation. Clear the startup checkbox and apply to remove it.",
+                SignInStartupStates.Moved =>
+                    "The startup entry points to another installation. Clear the startup checkbox and apply to remove it.",
                 SignInStartupStates.Unavailable => result.Detail ?? "Windows sign-in settings are unavailable.",
                 _ => null
             };
@@ -107,9 +130,9 @@ internal sealed class SignInStartupPage : WorkspacePage
             var needsAdministrator = !isElevated && adminStartupSaved;
             startup.IsEnabled = canEdit && !needsAdministrator;
             elevate.IsEnabled = canEdit && isElevated && enabled && currentState != SignInStartupStates.Moved;
-            apply.IsEnabled = canEdit && !needsAdministrator && (enabled != wasEnabled ||
-                enabled && currentState != SignInStartupStates.Moved &&
-                (currentState == SignInStartupStates.PendingElevation || (elevate.IsChecked == true) != wasElevated));
+            apply.IsEnabled = canEdit && !needsAdministrator && (enabled != wasEnabled || enabled &&
+                currentState != SignInStartupStates.Moved && (currentState == SignInStartupStates.PendingElevation ||
+                                                              (elevate.IsChecked == true) != wasElevated));
             DesktopApp.SetCommandHint(apply, needsAdministrator ? SignInStartup.AdministratorRequiredMessage : null);
         }
     }

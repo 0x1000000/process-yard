@@ -6,7 +6,6 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using ProcessYard.Automation;
 using ProcessYard.Core;
-using ProcessYard.Core.Automation;
 using ProcessYard.Core.Runtime;
 using Xunit;
 

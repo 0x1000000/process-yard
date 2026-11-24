@@ -1,12 +1,16 @@
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Logging;
+using ProcessYard.Automation;
 using ProcessYard.Core;
-using ProcessYard.Core.Automation;
 using ProcessYard.Core.Runtime;
 
 namespace ProcessYard.App.Hosting;
 
-internal sealed class ManagerOwner(ManagerSession session, WebApplication? automation, McpInteractionLog? interactions)
-    : IAsyncDisposable
+internal sealed class ManagerOwner(
+    ManagerSession session,
+    WebApplication? automation,
+    McpInteractionLog? interactions,
+    ILoggerFactory? logging = null) : IAsyncDisposable
 {
     private Task? _disposal;
 
@@ -37,6 +41,7 @@ internal sealed class ManagerOwner(ManagerSession session, WebApplication? autom
             if (automation is not null)
             {
                 await automation.DisposeAsync();
+                logging?.CreateLogger(typeof(AutomationHost).FullName!).LogInformation("Local automation stopped");
             }
         }
     }

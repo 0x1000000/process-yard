@@ -11,25 +11,77 @@ public sealed class GroupCountersTests
     {
         var parent = new Group("parent", "Parent", null, []);
         var child = new Group("child", "Child", new("parent"), []);
-        var catalog = new Catalog([parent, child],
-        [
-            Script("success"), Script("failure"), Script("cancelled"), Script("idle"),
-            Script("queued"), Script("active"), Script("blocked"),
-            new Entry("alias", null, "success", new("parent"), []),
-            new Entry("app", "App", null, new("parent"), [])
-        ]);
-        var groups = GroupCounters.Build(catalog,
-        [
-            new("success", "success", ProcessState.Stopped, null, null, 1) { ScriptResult = ScriptRunResult.Succeeded },
-            new("alias", "success", ProcessState.Stopped, null, null, 1) { ScriptResult = ScriptRunResult.Succeeded },
-            new("failure", "failure", ProcessState.Failed, 9, "Step failed", 1) { ScriptResult = ScriptRunResult.Failed },
-            new("cancelled", "cancelled", ProcessState.Stopped, null, null, 1) { ScriptResult = ScriptRunResult.Cancelled },
-            new("queued", "queued", ProcessState.Stopped, null, null, 1)
-                { IsScheduled = true, ScriptResult = ScriptRunResult.Succeeded },
-            new("active", "active", ProcessState.Preparing, null, null, 1) { ScriptResult = ScriptRunResult.Failed },
-            new("blocked", "blocked", ProcessState.Stopped, null, null, 1)
-                { Activity = "Group preparation failed", ScriptResult = ScriptRunResult.Succeeded }
-        ], out var root);
+        var catalog = new Catalog(
+            [parent, child],
+            [
+                Script("success"), Script("failure"), Script("cancelled"), Script("idle"),
+                Script("queued"), Script("active"), Script("blocked"),
+                new Entry("alias", null, "success", new("parent"), []),
+                new Entry("app", "App", null, new("parent"), [])
+            ]
+        );
+        var groups = GroupCounters.Build(
+            catalog,
+            [
+                new(
+                    "success",
+                    "success",
+                    ProcessState.Stopped,
+                    null,
+                    null,
+                    1
+                ) { ScriptResult = ScriptRunResult.Succeeded },
+                new(
+                    "alias",
+                    "success",
+                    ProcessState.Stopped,
+                    null,
+                    null,
+                    1
+                ) { ScriptResult = ScriptRunResult.Succeeded },
+                new(
+                    "failure",
+                    "failure",
+                    ProcessState.Failed,
+                    9,
+                    "Step failed",
+                    1
+                ) { ScriptResult = ScriptRunResult.Failed },
+                new(
+                    "cancelled",
+                    "cancelled",
+                    ProcessState.Stopped,
+                    null,
+                    null,
+                    1
+                ) { ScriptResult = ScriptRunResult.Cancelled },
+                new(
+                    "queued",
+                    "queued",
+                    ProcessState.Stopped,
+                    null,
+                    null,
+                    1
+                ) { IsScheduled = true, ScriptResult = ScriptRunResult.Succeeded },
+                new(
+                    "active",
+                    "active",
+                    ProcessState.Preparing,
+                    null,
+                    null,
+                    1
+                ) { ScriptResult = ScriptRunResult.Failed },
+                new(
+                    "blocked",
+                    "blocked",
+                    ProcessState.Stopped,
+                    null,
+                    null,
+                    1
+                ) { Activity = "Group preparation failed", ScriptResult = ScriptRunResult.Succeeded }
+            ],
+            out var root
+        );
 
         Assert.Equal(1, groups["child"].Completed);
         foreach (var counts in new[] { groups["parent"], root })
@@ -45,7 +97,14 @@ public sealed class GroupCountersTests
             Assert.Equal(7, counts.LifecycleTotals[ProcessState.Stopped]);
         }
 
-        static Entry Script(string id) => new(id, id, null, new("child"), [], RunApplication: false);
+        static Entry Script(string id) => new(
+            id,
+            id,
+            null,
+            new("child"),
+            [],
+            RunApplication: false
+        );
     }
 
     [Fact]

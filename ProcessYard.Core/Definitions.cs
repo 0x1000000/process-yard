@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using ProcessYard.Core.Preferences;
 
 namespace ProcessYard.Core;
 
@@ -122,7 +121,8 @@ public sealed record ManagerSettings(
     string? Token = null,
     int RetainedLines = 2000,
     int RetainedCharacters = 250000,
-    string? DefinitionPath = null)
+    string? DefinitionPath = null,
+    InternalLoggingSettings? InternalLogging = null)
 {
     public const string DefaultBinding = "http://127.0.0.1:5189";
 }
@@ -137,6 +137,5 @@ public sealed record ManagerSettings(
 [JsonSerializable(typeof(Entry))]
 [JsonSerializable(typeof(Group))]
 [JsonSerializable(typeof(ManagerSettings))]
-[JsonSerializable(typeof(DesktopPreferences))]
 [JsonSerializable(typeof(OutputPage))]
 public partial class ProcessYardJson : JsonSerializerContext;

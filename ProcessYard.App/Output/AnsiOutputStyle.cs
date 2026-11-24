@@ -6,7 +6,8 @@ namespace ProcessYard.App.Output;
 
 internal sealed partial class AnsiOutputStyle(IBrush defaultForeground)
 {
-    private static readonly IBrush[] Palette = [
+    private static readonly IBrush[] Palette =
+    [
         Brush("#000000"), Brush("#CD3131"), Brush("#0DBC79"), Brush("#E5E510"),
         Brush("#5796F2"), Brush("#BC3FBC"), Brush("#11A8CD"), Brush("#E5E5E5"),
         Brush("#666666"), Brush("#F14C4C"), Brush("#23D18B"), Brush("#F5F543"),
@@ -44,14 +45,16 @@ internal sealed partial class AnsiOutputStyle(IBrush defaultForeground)
         {
             if (from < to)
             {
-                inlines.Add(new Run(text[from..to])
-                {
-                    Foreground = this.Foreground(),
-                    Background = this._background,
-                    FontWeight = this._bold ? FontWeight.Bold : FontWeight.Normal,
-                    FontStyle = this._italic ? FontStyle.Italic : FontStyle.Normal,
-                    TextDecorations = this._underlined ? TextDecorations.Underline : null
-                });
+                inlines.Add(
+                    new Run(text[from..to])
+                    {
+                        Foreground = this.Foreground(),
+                        Background = this._background,
+                        FontWeight = this._bold ? FontWeight.Bold : FontWeight.Normal,
+                        FontStyle = this._italic ? FontStyle.Italic : FontStyle.Normal,
+                        TextDecorations = this._underlined ? TextDecorations.Underline : null
+                    }
+                );
             }
         }
     }
@@ -180,16 +183,13 @@ internal sealed partial class AnsiOutputStyle(IBrush defaultForeground)
             return null;
         }
 
-        if (mode == indexedColorMode && position + 1 < parameters.Length &&
-            byte.TryParse(parameters[++position], out var index))
+        if (mode == indexedColorMode && position + 1 < parameters.Length && byte.TryParse(parameters[++position], out var index))
         {
             return IndexedBrush(index);
         }
 
-        if (mode == rgbColorMode && position + 3 < parameters.Length &&
-            byte.TryParse(parameters[++position], out var red) &&
-            byte.TryParse(parameters[++position], out var green) &&
-            byte.TryParse(parameters[++position], out var blue))
+        if (mode == rgbColorMode && position + 3 < parameters.Length && byte.TryParse(parameters[++position], out var red) &&
+            byte.TryParse(parameters[++position], out var green) && byte.TryParse(parameters[++position], out var blue))
         {
             return new SolidColorBrush(Color.FromRgb(red, green, blue));
         }
@@ -214,11 +214,13 @@ internal sealed partial class AnsiOutputStyle(IBrush defaultForeground)
         }
 
         var cubeIndex = index - colorCubeStart;
-        return new SolidColorBrush(Color.FromRgb(
-            Component(cubeIndex / (cubeSide * cubeSide)),
-            Component(cubeIndex / cubeSide % cubeSide),
-            Component(cubeIndex % cubeSide)
-        ));
+        return new SolidColorBrush(
+            Color.FromRgb(
+                Component(cubeIndex / (cubeSide * cubeSide)),
+                Component(cubeIndex / cubeSide % cubeSide),
+                Component(cubeIndex % cubeSide)
+            )
+        );
 
         static byte Component(int level) => level == 0 ? (byte)0 : (byte)(55 + level * 40);
     }
@@ -226,6 +228,8 @@ internal sealed partial class AnsiOutputStyle(IBrush defaultForeground)
     private static IBrush Brush(string color) => new SolidColorBrush(Color.Parse(color));
 
     // SGR is rendered. Other CSI and terminal strings have no effect in the line-oriented console.
-    [GeneratedRegex(@"\x1B(?:\[(?<sgr>[0-9:;]*)m|\[[0-?]*[ -/]*[@-~]|\][^\x1B\x07\r\n]*(?:\x07|\x1B\\)|[PX^_][^\x1B\r\n]*\x1B\\|[ -/]*[0-~])|\x07")]
+    [GeneratedRegex(
+        @"\x1B(?:\[(?<sgr>[0-9:;]*)m|\[[0-?]*[ -/]*[@-~]|\][^\x1B\x07\r\n]*(?:\x07|\x1B\\)|[PX^_][^\x1B\r\n]*\x1B\\|[ -/]*[0-~])|\x07"
+    )]
     private static partial Regex TerminalSequence();
 }

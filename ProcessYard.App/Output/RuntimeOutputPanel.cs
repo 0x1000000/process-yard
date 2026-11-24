@@ -1,7 +1,9 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Input.Platform;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using ProcessYard.App.Workspace;
@@ -14,6 +16,9 @@ namespace ProcessYard.App.Output;
 
 internal sealed class RuntimeOutputPanel : UserControl
 {
+    private const double OutputTabMinHeight = 32;
+    private const string StoppedStatusClass = "stopped";
+    private const string RunningStatusClass = "running";
     private const int RefreshIntervalMilliseconds = 250;
     private const double OutputLineHeight = 18;
     private const string StdoutLabel = "[Stdout] ";
@@ -30,6 +35,9 @@ internal sealed class RuntimeOutputPanel : UserControl
     private readonly Entry _target;
     private readonly SelectableTextBlock _status = new() { TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly HyperlinkButton _openUrl = new() { IsVisible = false };
+    private readonly StackPanel _processIdentity;
+    private readonly TextBlock _processIdLabel = new() { VerticalAlignment = VerticalAlignment.Center };
+    private string? _processIdText;
 
     private readonly SelectableTextBlock _metadata = new()
     {
@@ -58,7 +66,7 @@ internal sealed class RuntimeOutputPanel : UserControl
         Margin = new Thickness(12, 0, 0, 0)
     };
 
-    private readonly TabControl _outputTabs = new() { IsVisible = false };
+    private readonly TabControl _outputTabs = new() { IsVisible = false, Padding = new Thickness(0) };
     private readonly Source _logSource = new(null, "Log");
     private readonly CheckBox _stdout = new() { Content = "stdout", IsChecked = true };
     private readonly CheckBox _stderr = new() { Content = "stderr", IsChecked = true };
@@ -107,6 +115,22 @@ internal sealed class RuntimeOutputPanel : UserControl
         this._readSteps = readSteps;
         this._clearOutput = clearOutput;
         this._target = target;
+        this._processIdentity = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = 4,
+            IsVisible = false,
+            Children =
+            {
+                this._processIdLabel,
+                ClipboardButton.Create(
+                    "Copy process ID",
+                    "Copy the process ID for attaching a debugger.",
+                    () => this._processIdText
+                )
+            }
+        };
         this._scroll = new()
         {
             Content = this._text,
@@ -122,8 +146,8 @@ internal sealed class RuntimeOutputPanel : UserControl
         this.UpdateConsoleSources(allowSourceChanges: true, initializing: true);
         if (target.WatchLog)
         {
-            var consoleTab = new TabItem { Header = "Console" };
-            var logTab = new TabItem { Header = "Log" };
+            var consoleTab = new TabItem { Header = "Console", MinHeight = OutputTabMinHeight };
+            var logTab = new TabItem { Header = "Log", MinHeight = OutputTabMinHeight };
             DesktopApp.SetCommandHint(consoleTab, "Show captured console output for the selected step.");
             DesktopApp.SetCommandHint(logTab, "Show output from the application's watched log file.");
             this._outputTabs.Items.Add(consoleTab);
@@ -137,11 +161,15 @@ internal sealed class RuntimeOutputPanel : UserControl
             this._source.SelectedIndex = 0;
         }
 
-        if (Uri.TryCreate(target.Url, UriKind.Absolute, out var url) && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps) && url.Host.Length > 0)
+        if (Uri.TryCreate(target.Url, UriKind.Absolute, out var url) &&
+            (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps) && url.Host.Length > 0)
         {
             this._openUrl.Content = target.Name ?? CatalogIds.Local(target.Id);
             DesktopApp.SetCommandHint(this._openUrl, $"Open {url.AbsoluteUri} in your browser.");
-            Avalonia.Automation.AutomationProperties.SetName(this._openUrl, $"Open {target.Name ?? CatalogIds.Local(target.Id)} in browser");
+            Avalonia.Automation.AutomationProperties.SetName(
+                this._openUrl,
+                $"Open {target.Name ?? CatalogIds.Local(target.Id)} in browser"
+            );
             this._openUrl.Click += async (_, _) =>
             {
                 var step = this.SelectedSource?.StepId;
@@ -234,9 +262,9 @@ internal sealed class RuntimeOutputPanel : UserControl
             }
         };
         copySelected.Click += async (_, _) => await CopyAsync(this._text.SelectedText);
-        copyAll.Click += async (_, _) => await CopyAsync(this._displayedConsole
-            ? AnsiOutputStyle.Strip(OutputText(this._displayedLines))
-            : OutputText(this._displayedLines));
+        copyAll.Click += async (_, _) => await CopyAsync(
+            this._displayedConsole ? AnsiOutputStyle.Strip(OutputText(this._displayedLines)) : OutputText(this._displayedLines)
+        );
 
         async Task CopyAsync(string? text)
         {
@@ -286,7 +314,7 @@ internal sealed class RuntimeOutputPanel : UserControl
             = Avalonia.Layout.VerticalAlignment.Center;
         var outputActions = new WrapPanel
         {
-            ItemSpacing = 14, LineSpacing = 4, Children = { this._outputTabs, toolbar, this._openUrl }
+            ItemSpacing = 14, LineSpacing = 4, Children = { this._outputTabs, toolbar, this._openUrl, this._processIdentity }
         };
         DockPanel.SetDock(this._filters, Dock.Right);
         var header = new DockPanel { Children = { this._filters, outputActions } };
@@ -318,7 +346,12 @@ internal sealed class RuntimeOutputPanel : UserControl
     private void UpdateConsoleSources(bool allowSourceChanges, bool initializing = false)
     {
         var steps = this._readSteps();
-        var sources = new Source[steps.Length];
+        var sources = new Source[Math.Max(1, steps.Length)];
+        if (steps.Length == 0)
+        {
+            sources[0] = new Source(null, "Application", IsRuntime: true);
+        }
+
         var preparationNumber = 0;
         var latestStartedIndex = -1;
         for (var index = 0; index < steps.Length; index++)
@@ -326,8 +359,7 @@ internal sealed class RuntimeOutputPanel : UserControl
             var step = steps[index];
             var prefix = step.IsLaunch ? "Main run" : $"Prep {++preparationNumber}";
             sources[index] = new Source(step.Id, $"{prefix} · {step.Name}");
-            if (step.StartedAt is { } startedAt &&
-                (latestStartedIndex < 0 || startedAt >= steps[latestStartedIndex].StartedAt))
+            if (step.StartedAt is { } startedAt && (latestStartedIndex < 0 || startedAt >= steps[latestStartedIndex].StartedAt))
             {
                 latestStartedIndex = index;
             }
@@ -339,7 +371,6 @@ internal sealed class RuntimeOutputPanel : UserControl
             return;
         }
 
-        var selected = -1;
         if (latestStartedIndex >= 0 && steps[latestStartedIndex] is { StartedAt: { } started } latest)
         {
             var previousStart = this._observedStepStart;
@@ -352,17 +383,12 @@ internal sealed class RuntimeOutputPanel : UserControl
                 if (!initializing)
                 {
                     this._explicitConsoleSource = false;
-                    selected = latestStartedIndex;
                 }
-            }
-
-            if (!this._explicitConsoleSource && latest.FinishedAt is null)
-            {
-                selected = latestStartedIndex;
             }
         }
 
-        if (selected < 0 && this._explicitConsoleSource && this._source.SelectedItem is Source previous)
+        var selected = -1;
+        if (this._explicitConsoleSource && this._source.SelectedItem is Source previous)
         {
             selected = Array.FindIndex(
                 sources,
@@ -373,11 +399,7 @@ internal sealed class RuntimeOutputPanel : UserControl
 
         if (selected < 0 && sources.Length > 0)
         {
-            selected = Array.FindLastIndex(steps, static step => step.HasOutput);
-            if (selected < 0)
-            {
-                selected = Math.Max(0, Array.FindIndex(steps, static step => step.IsLaunch));
-            }
+            selected = Math.Max(0, Array.FindLastIndex(steps, static step => step.HasOutput));
         }
 
         if (!sourcesChanged && selected == this._source.SelectedIndex)
@@ -460,7 +482,12 @@ internal sealed class RuntimeOutputPanel : UserControl
     private void Render(Source source, OutputView view, bool scrollToTail)
     {
         var snapshot = view.Snapshot;
+        this.StatusBadge.Classes.Set(StoppedStatusClass, snapshot?.State == ProcessState.Stopped && view.Error is null);
+        this.StatusBadge.Classes.Set(RunningStatusClass, snapshot?.State == ProcessState.Running && view.Error is null);
         this._openUrl.IsVisible = this._openUrl.Content is not null && snapshot?.CanOpenUrl == true;
+        this._processIdText = snapshot?.ProcessId?.ToString(CultureInfo.InvariantCulture);
+        this._processIdLabel.Text = this._processIdText is { } pid ? $"PID: {pid}" : null;
+        this._processIdentity.IsVisible = this._processIdText is not null;
         this._status.Text = view.Error ?? (snapshot is null ? "Application unavailable" :
             snapshot.Failure is { } failure ? $"{snapshot.State} · {failure}" : snapshot.Activity ?? snapshot.State.ToString());
         if (!this._target.RunApplication && snapshot is { ScriptResult: not ScriptRunResult.NotRun })
@@ -480,8 +507,9 @@ internal sealed class RuntimeOutputPanel : UserControl
             return;
         }
 
-        var console = source.StepId is not null;
-        this._filters.IsVisible = this._clear.IsVisible = console;
+        var console = source.IsRuntime || source.StepId is not null;
+        this._filters.IsVisible = console;
+        this._clear.IsVisible = source.StepId is not null;
         OutputAnchorLine[] lines;
         long? revision;
         if (source.StepId is not null)
@@ -502,6 +530,14 @@ internal sealed class RuntimeOutputPanel : UserControl
                     .Select(static line => new OutputAnchorLine($"[{line.Stream}] {line.Text}", line.Sequence))
                     .ToArray();
         }
+        else if (source.IsRuntime)
+        {
+            revision = null;
+            this._metadata.Text = "";
+            lines = this._manager.IsChecked == true && snapshot is { State: ProcessState.Failed, Failure: { } runtimeFailure }
+                ? [new OutputAnchorLine($"[Manager] {runtimeFailure}")]
+                : [];
+        }
         else
         {
             var log = view.Log;
@@ -517,7 +553,8 @@ internal sealed class RuntimeOutputPanel : UserControl
             lines = log is null ? [] : log.Lines.Select(static line => new OutputAnchorLine(line)).ToArray();
         }
 
-        if (this._displayedConsole == console && this._displayedRevision == revision && lines.SequenceEqual(this._displayedLines) && !scrollToTail)
+        if (this._displayedConsole == console && this._displayedRevision == revision &&
+            lines.SequenceEqual(this._displayedLines) && !scrollToTail)
         {
             return;
         }
@@ -535,8 +572,9 @@ internal sealed class RuntimeOutputPanel : UserControl
         this._displayedLines = lines;
         this._layoutPending = true;
         var version = ++this._renderVersion;
-        if (console && lines.Any(static line =>
-                !line.Text.StartsWith(StdoutLabel, StringComparison.Ordinal) || AnsiOutputStyle.HasTerminalSequence(line.Text)))
+        if (console && lines.Any(static line => !line.Text.StartsWith(StdoutLabel, StringComparison.Ordinal) ||
+                                                AnsiOutputStyle.HasTerminalSequence(line.Text)
+            ))
         {
             this._text.Text = null;
             var inlines = this._text.Inlines!;
@@ -553,19 +591,15 @@ internal sealed class RuntimeOutputPanel : UserControl
                 var line = lines[index].Text;
                 if (line.StartsWith(ManagerLabel, StringComparison.Ordinal))
                 {
-                    inlines.Add(new Run(AnsiOutputStyle.Strip(line))
-                    {
-                        Foreground = ManagerForeground, FontWeight = FontWeight.Bold
-                    });
+                    inlines.Add(
+                        new Run(AnsiOutputStyle.Strip(line)) { Foreground = ManagerForeground, FontWeight = FontWeight.Bold }
+                    );
                     continue;
                 }
 
                 var isError = line.StartsWith(ErrorLabel, StringComparison.Ordinal);
                 var prefixLength = (isError ? ErrorLabel : StdoutLabel).Length;
-                inlines.Add(new Run(line[..prefixLength])
-                {
-                    Foreground = isError ? ErrorForeground : OutputForeground
-                });
+                inlines.Add(new Run(line[..prefixLength]) { Foreground = isError ? ErrorForeground : OutputForeground });
                 (isError ? stderr : stdout).Append(inlines, line[prefixLength..]);
             }
         }
@@ -618,7 +652,7 @@ internal sealed class RuntimeOutputPanel : UserControl
 
     internal sealed record OutputView(RunSnapshot? Snapshot, OutputPage? Output, LogObservation? Log, string? Error = null);
 
-    private sealed record Source(string? StepId, string Label)
+    private sealed record Source(string? StepId, string Label, bool IsRuntime = false)
     {
         public override string ToString() => this.Label;
     }

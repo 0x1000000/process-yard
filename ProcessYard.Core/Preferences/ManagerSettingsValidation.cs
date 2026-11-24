@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.Logging;
 
 namespace ProcessYard.Core.Preferences;
 
@@ -50,6 +51,21 @@ public static class ManagerSettingsValidation
         if (settings.RetainedLines <= 0 || settings.RetainedCharacters <= 0)
         {
             return "Console line and character retention must both be positive.";
+        }
+
+        return settings.InternalLogging is { } logging ? ValidateLogging(logging) : null;
+    }
+
+    public static string? ValidateLogging(InternalLoggingSettings logging)
+    {
+        if (logging.MinimumLevel is < LogLevel.Trace or > LogLevel.Critical)
+        {
+            return "Choose a valid minimum log level.";
+        }
+
+        if (logging.MaxFileSizeMiB <= 0 || logging.RetainedFileCount <= 0)
+        {
+            return "Log file size and retention must both be positive.";
         }
 
         return null;

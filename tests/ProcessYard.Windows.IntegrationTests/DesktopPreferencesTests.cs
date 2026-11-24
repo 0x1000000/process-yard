@@ -1,7 +1,7 @@
-using ProcessYard.Core.Preferences;
+using ProcessYard.App.Settings;
 using Xunit;
 
-namespace ProcessYard.Core.Tests;
+namespace ProcessYard.Windows.IntegrationTests;
 
 public sealed class DesktopPreferencesTests
 {

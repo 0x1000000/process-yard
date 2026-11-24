@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace ProcessYard.Core.Transitions;
 
-public sealed class TransitionHistory<T>
+internal sealed class TransitionHistory<T>
 {
     private readonly Lock _gate = new();
     private readonly Queue<Transition<T>> _history = new();

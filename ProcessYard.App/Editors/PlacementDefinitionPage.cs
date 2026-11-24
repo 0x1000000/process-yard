@@ -8,7 +8,10 @@ namespace ProcessYard.App.Editors;
 
 internal sealed class PlacementDefinitionPage : WorkspacePage
 {
-    internal PlacementDefinitionPage(Catalog catalog, Group group, Func<Group, string?, Task<string?>> save,
+    internal PlacementDefinitionPage(
+        Catalog catalog,
+        Group group,
+        Func<Group, string?, Task<string?>> save,
         LinkedGroupFile? source) : this(
         "Group",
         group.Id,
@@ -38,7 +41,11 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
             },
             static () => { }
         );
-        var preparation = new PreparationFields(group.PreparationSteps, source is null ? null : CatalogStore.ConfigDirectoryToken);
+        var preparation = new PreparationFields(
+            group.PreparationSteps,
+            source is null ? null : CatalogStore.ConfigDirectoryToken
+        );
+        preparation.Margin = EditFormSpacing.BeforeField;
         this._fields.Children.Add(preparation);
         this.AddSave(() => save(
                 group with
@@ -53,12 +60,8 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
         );
     }
 
-    internal PlacementDefinitionPage(Catalog catalog, Entry link, Func<Entry, Task<string?>> save, string? groupNamespace = null) : this(
-        "Link",
-        link.Id,
-        new PlacementFields(catalog, link.GroupBehavior),
-        groupNamespace
-    )
+    internal PlacementDefinitionPage(Catalog catalog, Entry link, Func<Entry, Task<string?>> save, string? groupNamespace = null)
+        : this("Link", link.Id, new PlacementFields(catalog, link.GroupBehavior), groupNamespace)
     {
         var choices = catalog.Applications.Where(static entry => entry.TargetId is null)
             .Select(static entry => new TargetChoice(entry.Id, $"{entry.Name} ({CatalogIds.Local(entry.Id)})"))
@@ -67,7 +70,12 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
         target.SelectedItem
             = choices.FirstOrDefault(choice => StringComparer.OrdinalIgnoreCase.Equals(choice.Id, link.TargetId)) ??
               choices.FirstOrDefault();
-        this._fields.Children.Add(new FieldLabel(target, "Target application", "The application this shortcut opens.", required: true));
+        this._fields.Children.Add(
+            new FieldLabel(target, "Target application", "The application this shortcut opens.", required: true)
+            {
+                Margin = EditFormSpacing.BeforeField
+            }
+        );
         this._fields.Children.Add(target);
         this.AddSave(() => save(
                 link with
@@ -80,20 +88,28 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
         );
     }
 
-    private readonly StackPanel _fields = new() { Margin = new Thickness(20), Spacing = 8 };
+    private readonly StackPanel _fields = new() { Margin = new Thickness(20), Spacing = EditFormSpacing.LabelSpacing };
     private readonly string _title;
     private readonly TextBox _id;
     private readonly TextBox? _namespace;
     private readonly PlacementFields _placement;
 
-    private PlacementDefinitionPage(string title, string id, PlacementFields placement,
-        string? groupNamespace, bool editNamespace = false)
+    private PlacementDefinitionPage(
+        string title,
+        string id,
+        PlacementFields placement,
+        string? groupNamespace,
+        bool editNamespace = false)
     {
         this._title = $"{title} definition";
         if (editNamespace)
         {
-            this._namespace = this.Field("Namespace", groupNamespace ?? "", "A prefix for the IDs defined in this group file.",
-                required: false);
+            this._namespace = this.Field(
+                "Namespace",
+                groupNamespace ?? "",
+                "A prefix for the IDs defined in this group file.",
+                required: false
+            );
         }
 
         this._id = this.Field("ID", CatalogIds.Local(id), "The unique ID used to reference this catalog item.", required: true);
@@ -114,7 +130,12 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
     private TextBox Field(string label, string value, string hint, bool required)
     {
         var field = new TextBox { Text = value };
-        this._fields.Children.Add(new FieldLabel(field, label, hint, required));
+        this._fields.Children.Add(
+            new FieldLabel(field, label, hint, required)
+            {
+                Margin = this._fields.Children.Count == 0 ? default : EditFormSpacing.BeforeField
+            }
+        );
         this._fields.Children.Add(field);
         return field;
     }
@@ -151,7 +172,8 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
                 }
             }
             catch (Exception exception) when (exception is ArgumentException or IOException or UnauthorizedAccessException
-                                                  or CatalogValidationException or InvalidDataException or InvalidOperationException)
+                                                  or CatalogValidationException or InvalidDataException
+                                                  or InvalidOperationException)
             {
                 message.Text = exception.Message;
             }

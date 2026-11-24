@@ -22,7 +22,9 @@ internal static class DefinitionTools
     private const string ParentIdParameter = "parentId";
     private const string SiblingIndexParameter = "siblingIndex";
 
-    private const string KindSchema = $$$""" "{{{KindParameter}}}":{"enum":["{{{AutomationItemKinds.Application}}}","{{{AutomationItemKinds.Link}}}","{{{AutomationItemKinds.Group}}}"]} """;
+    private const string KindSchema
+        = $$$""" "{{{KindParameter}}}":{"enum":["{{{AutomationItemKinds.Application}}}","{{{AutomationItemKinds.Link}}}","{{{AutomationItemKinds.Group}}}"]} """;
+
     private const string IdentitySchema = KindSchema + $$$""" ,"{{{AutomationParameterNames.Id}}}":{"type":"string"} """;
     private static readonly StringComparer Ids = StringComparer.OrdinalIgnoreCase;
 
@@ -38,7 +40,12 @@ internal static class DefinitionTools
     public static Tool[] Tools { get; } =
     [
         Describe(List, "List saved groups and entries in catalog order.", "", ""),
-        Describe(Get, "Read a saved definition by kind and ID.", $$$""" "{{{KindParameter}}}","{{{AutomationParameterNames.Id}}}" """, IdentitySchema),
+        Describe(
+            Get,
+            "Read a saved definition by kind and ID.",
+            $$$""" "{{{KindParameter}}}","{{{AutomationParameterNames.Id}}}" """,
+            IdentitySchema
+        ),
         Describe(
             Create,
             "Create a saved definition.",
@@ -55,9 +62,15 @@ internal static class DefinitionTools
             Move,
             "Move to a zero-based position among destination siblings of the same catalog collection.",
             $$$""" "{{{KindParameter}}}","{{{AutomationParameterNames.Id}}}","{{{ParentIdParameter}}}","{{{SiblingIndexParameter}}}" """,
-            IdentitySchema + $$$""" ,"{{{ParentIdParameter}}}":{"type":["string","null"]},"{{{SiblingIndexParameter}}}":{"type":"integer","minimum":0} """
+            IdentitySchema +
+            $$$""" ,"{{{ParentIdParameter}}}":{"type":["string","null"]},"{{{SiblingIndexParameter}}}":{"type":"integer","minimum":0} """
         ),
-        Describe(Delete, "Delete a saved definition. Group deletion removes all descendants. Deleting a linked root removes its catalog registration and keeps the source file.", $$$""" "{{{KindParameter}}}","{{{AutomationParameterNames.Id}}}" """, IdentitySchema)
+        Describe(
+            Delete,
+            "Delete a saved definition. Group deletion removes all descendants. Deleting a linked root removes its catalog registration and keeps the source file.",
+            $$$""" "{{{KindParameter}}}","{{{AutomationParameterNames.Id}}}" """,
+            IdentitySchema
+        )
     ];
 
     public static bool Handles(string? name) => Tools.Any(tool => tool.Name == name);
@@ -83,7 +96,8 @@ internal static class DefinitionTools
         }
 
         if (args is null || !args.TryGetValue(KindParameter, out var kindArg) || kindArg.ValueKind != JsonValueKind.String ||
-            kindArg.GetString() is not { } kind || kind is not (AutomationItemKinds.Application or AutomationItemKinds.Link or AutomationItemKinds.Group))
+            kindArg.GetString() is not { } kind ||
+            kind is not (AutomationItemKinds.Application or AutomationItemKinds.Link or AutomationItemKinds.Group))
         {
             return CatalogTools.Result("Kind must be application, link, or group.", true);
         }
@@ -123,7 +137,8 @@ internal static class DefinitionTools
         {
             return await WriteAsync(() => runtime is null
                 ? store.DeleteGroupAsync(id, cancellationToken)
-                : runtime.DeleteGroupAsync(id, cancellationToken));
+                : runtime.DeleteGroupAsync(id, cancellationToken)
+            );
         }
 
         if (call.Name == Delete && runtime is not null)
@@ -147,7 +162,8 @@ internal static class DefinitionTools
                 return CatalogTools.Result(parentError, true);
             }
 
-            return await WriteAsync(() => store.CommitAsync(id,
+            return await WriteAsync(() => store.CommitAsync(
+                    id,
                     document =>
                     {
                         RequireDefinition(document, kind, id);
@@ -168,7 +184,8 @@ internal static class DefinitionTools
 
         if (call.Name == Delete)
         {
-            return await WriteAsync(() => store.CommitAsync(id,
+            return await WriteAsync(() => store.CommitAsync(
+                    id,
                     document =>
                     {
                         RequireDefinition(document, kind, id);
@@ -180,14 +197,16 @@ internal static class DefinitionTools
         }
 
         var creating = call.Name == Create;
-        if (!args.TryGetValue(creating ? DefinitionParameter : PatchParameter, out var body) || body.ValueKind != JsonValueKind.Object)
+        if (!args.TryGetValue(creating ? DefinitionParameter : PatchParameter, out var body) ||
+            body.ValueKind != JsonValueKind.Object)
         {
             return CatalogTools.Result("Supply a JSON object for the definition or patch.", true);
         }
 
-        var parentId = body.TryGetProperty("groupBehavior", out var placement) &&
-                    placement.ValueKind == JsonValueKind.Object && placement.TryGetProperty("groupId", out var parent) &&
-                    parent.ValueKind == JsonValueKind.String ? parent.GetString() : null;
+        var parentId = body.TryGetProperty("groupBehavior", out var placement) && placement.ValueKind == JsonValueKind.Object &&
+                       placement.TryGetProperty("groupId", out var parent) && parent.ValueKind == JsonValueKind.String
+            ? parent.GetString()
+            : null;
         var requestedParent = AutomationCatalogIds.Resolve(catalog, parentId, AutomationItemKinds.Group);
         if (requestedParent.Error is { } placementError)
         {
@@ -195,7 +214,8 @@ internal static class DefinitionTools
         }
 
         var owner = creating ? requestedParent.Id : id;
-        return await WriteAsync(() => store.CommitAsync(owner,
+        return await WriteAsync(() => store.CommitAsync(
+                owner,
                 document =>
                 {
                     var json = creating ? body.GetRawText() : Merge(RequireDefinition(document, kind, id), body);
@@ -207,6 +227,7 @@ internal static class DefinitionTools
                         {
                             group = group with { GroupBehavior = behavior with { GroupId = requestedParent.Id } };
                         }
+
                         CheckIdentity(document.Groups.Select(static item => item.Id), group.Id, replacing);
                         return CatalogEdits.SaveGroup(document, group, replacing);
                     }
@@ -227,6 +248,7 @@ internal static class DefinitionTools
 
                         entry = entry with { TargetId = targetReference.Id };
                     }
+
                     if (KindOf(entry) != kind)
                     {
                         throw new JsonException("A link requires a target ID and an application cannot have one.");
@@ -265,13 +287,15 @@ internal static class DefinitionTools
     private static string RequireDefinition(Catalog catalog, string kind, string id)
         => Find(catalog, kind, id) ?? throw new KeyNotFoundException("Definition was not found.");
 
-    private static string KindOf(Entry entry) => entry.TargetId is null ? AutomationItemKinds.Application : AutomationItemKinds.Link;
+    private static string KindOf(Entry entry)
+        => entry.TargetId is null ? AutomationItemKinds.Application : AutomationItemKinds.Link;
 
     private static string Serialize(Group group) => JsonSerializer.Serialize(group, ProcessYardJson.Default.Group);
 
     private static string Serialize(Entry entry) => JsonSerializer.Serialize(entry, ProcessYardJson.Default.Entry);
 
-    private static string Wrap(string kind, string definition) => $$$"""{"{{{KindParameter}}}":"{{{kind}}}","{{{DefinitionParameter}}}":{{{definition}}}}""";
+    private static string Wrap(string kind, string definition)
+        => $$$"""{"{{{KindParameter}}}":"{{{kind}}}","{{{DefinitionParameter}}}":{{{definition}}}}""";
 
     private static void CheckIdentity(IEnumerable<string> ids, string? id, string? replacing)
     {

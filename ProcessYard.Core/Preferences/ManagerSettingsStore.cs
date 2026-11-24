@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 
 namespace ProcessYard.Core.Preferences;
 
@@ -9,7 +10,7 @@ public static class ManagerSettingsStore
 
     public static string GenerateToken() => Convert.ToHexString(RandomNumberGenerator.GetBytes(TokenSizeBytes));
 
-    public static async Task<ManagerSettings> OpenAsync(string path)
+    public static async Task<ManagerSettings> OpenAsync(string path, ILoggerFactory? logging = null)
     {
         var settings = new ManagerSettings();
         try
@@ -25,6 +26,7 @@ public static class ManagerSettingsStore
         {
             var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
             File.Move(path, Path.Combine(directory, $"settings.{DateTimeOffset.UtcNow:yyyyMMddHHmmssfffffff}.invalid.json"));
+            logging?.CreateLogger(nameof(ManagerSettingsStore)).LogError("Invalid settings were archived and defaults restored");
         }
 
         if (settings.Token is null)
@@ -36,10 +38,11 @@ public static class ManagerSettingsStore
         return settings;
     }
 
-    public static async Task SaveAsync(string path, ManagerSettings settings)
+    public static async Task SaveAsync(string path, ManagerSettings settings, ILoggerFactory? logging = null)
     {
         if (ManagerSettingsValidation.Validate(settings) is { } error)
         {
+            logging?.CreateLogger(nameof(ManagerSettingsStore)).LogWarning("Profile settings save rejected by validation");
             throw new ArgumentException(error, nameof(settings));
         }
 
@@ -54,6 +57,13 @@ public static class ManagerSettingsStore
             }
 
             File.Move(temporary, path, overwrite: true);
+            logging?.CreateLogger(nameof(ManagerSettingsStore)).LogInformation("Profile settings saved");
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logging?.CreateLogger(nameof(ManagerSettingsStore))
+                .LogError("Profile settings save failed ({ErrorCode})", exception.HResult);
+            throw;
         }
         finally
         {

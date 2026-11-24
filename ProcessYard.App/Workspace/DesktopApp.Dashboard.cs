@@ -1,4 +1,5 @@
 using Avalonia;
+using Microsoft.Extensions.Logging;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Documents;
@@ -9,6 +10,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using ProcessYard.App.Editors;
 using ProcessYard.App.Output;
+using ProcessYard.App.Settings;
 using ProcessYard.Core;
 using ProcessYard.Core.Runtime;
 using ProcessYard.Core.Transitions;
@@ -53,7 +55,9 @@ internal sealed partial class DesktopApp
         var choices = new Dictionary<object, Control>();
         var expanders = new Dictionary<object, Panel>();
         var rootKey = new object();
-        var groupCounts = new Dictionary<string, GroupCounters>(StringComparer.OrdinalIgnoreCase);
+        var groupCounts = catalog is not null && applications is not null
+            ? GroupCounters.Build(catalog, [])
+            : System.Collections.Immutable.ImmutableDictionary<string, GroupCounters>.Empty;
         var visibleCounts = new Dictionary<string, GroupCounterIndicators>(StringComparer.OrdinalIgnoreCase);
         var activeCardUpdates = new Dictionary<string, Action<RunSnapshot?>>(StringComparer.OrdinalIgnoreCase);
         var visibleStatuses = new Dictionary<string, Action<RunSnapshot?>>(StringComparer.OrdinalIgnoreCase);
@@ -77,7 +81,11 @@ internal sealed partial class DesktopApp
         };
         splitter.DragCompleted += (_, _) => this._preferences = this._preferences with
         {
-            NavigationWidth = Math.Clamp(catalogColumn.ActualWidth, DesktopLayoutLimits.MinNavigationWidth, DesktopLayoutLimits.MaxNavigationWidth)
+            NavigationWidth = Math.Clamp(
+                catalogColumn.ActualWidth,
+                DesktopLayoutLimits.MinNavigationWidth,
+                DesktopLayoutLimits.MaxNavigationWidth
+            )
         };
         Grid.SetColumn(splitter, 1);
         dashboard.Children.Add(splitter);
@@ -107,8 +115,10 @@ internal sealed partial class DesktopApp
             ? null
             : new CatalogDragDrop(
                 store,
-                (group, source, destination, position) => ChangeCatalogAsync(()
-                    => store.CommitAsync(source, document => CatalogEdits.MoveRelative(document, group, source, destination, position))
+                (group, source, destination, position) => ChangeCatalogAsync(() => store.CommitAsync(
+                        source,
+                        document => CatalogEdits.MoveRelative(document, group, source, destination, position)
+                    )
                 )
             );
         var rootRow = CatalogRow(rootKey, rootHeader, 0, name: rootName, menu: store is null ? null : GroupMenu(null));
@@ -116,6 +126,11 @@ internal sealed partial class DesktopApp
         navigation.Children.Add(rootRow);
         if (startupError is { } error)
             details.Children.Add(DesktopApp.Text(error));
+        if (logging?.Failure is { } loggingError)
+        {
+            details.Children.Add(DesktopApp.Text(loggingError));
+        }
+
         if (catalog is null || applications is null)
         {
             rootHeader.IsEnabled = false;
@@ -191,13 +206,13 @@ internal sealed partial class DesktopApp
                 }
 
                 var groups = GroupCounters.Build(catalog, states, out var root);
+                groupCounts = groups;
                 rootCounts = root;
                 rootSummary.Update(root);
                 visibleRoot?.Update(root);
                 foreach (var (id, counts) in groups)
                 {
                     counterLabels[id].Update(counts);
-                    groupCounts[id] = counts;
                     if (visibleCounts.TryGetValue(id, out var counter))
                     {
                         counter.Update(counts);
@@ -251,6 +266,8 @@ internal sealed partial class DesktopApp
             => StringComparer.OrdinalIgnoreCase.Equals(row.Occurrence.GroupBehavior?.GroupId, groupId)
         );
 
+        string GroupTitle(Group group) => $"{group.Name} ({groupCounts[group.Id].Rows})";
+
         void AddChildren(StackPanel parent, string? groupId, int depth = 0)
         {
             foreach (var (entry, target) in Entries(groupId))
@@ -287,7 +304,8 @@ internal sealed partial class DesktopApp
                             Avalonia.Automation.AutomationProperties.SetName(choice, description);
                         }
 
-                        var statusHint = $"Current runtime status for {name}. {StatusHint(status, snapshot, target.RunApplication)}";
+                        var statusHint
+                            = $"Current runtime status for {name}. {StatusHint(status, snapshot, target.RunApplication)}";
                         DesktopApp.SetCommandHint(statusLine, statusHint);
                         DesktopApp.SetCommandHint(choice, $"Show details for {name}. {statusHint}");
                     }
@@ -308,12 +326,13 @@ internal sealed partial class DesktopApp
             foreach (var group in Groups(groupId))
             {
                 var key = ManagedApplications.SelectionKey(group);
+                var title = GroupTitle(group);
                 var children = new StackPanel { Spacing = 1, IsVisible = expandedGroups?.Contains(key) == true };
                 expanders.Add(key, children);
                 var counters = new GroupCounterIndicators();
                 counterLabels.Add(group.Id, counters);
                 var choice = CatalogChoice(
-                    new CatalogRowSummary(InterfaceIcon.Label(GroupIcon(group), group.Name), counters),
+                    new CatalogRowSummary(InterfaceIcon.Label(GroupIcon(group), title), counters),
                     () =>
                     {
                         if (Equals(selection?.Key, key))
@@ -325,9 +344,12 @@ internal sealed partial class DesktopApp
                             ShowGroup(group);
                         }
                     },
-                    group.Name
+                    title
                 );
-                DesktopApp.SetCommandHint(choice, $"Show details for {group.Name}. Activate the selected group again to expand it.");
+                DesktopApp.SetCommandHint(
+                    choice,
+                    $"Show details for {group.Name}. Activate the selected group again to expand it."
+                );
                 var disclosure = new Button { Classes = { "tree-action" } };
                 UpdateDisclosure();
                 disclosure.Click += (_, _) => { children.IsVisible = !children.IsVisible; };
@@ -374,7 +396,7 @@ internal sealed partial class DesktopApp
             bool group = false)
         {
             const double disclosureWidth = 26;
-            const double indentWidth = 12;
+            const double indentWidth = 16;
             var content = new Grid
             {
                 ColumnDefinitions = new("26,*,Auto,Auto"), Margin = new Thickness(4 + depth * indentWidth, 0, 4, 0)
@@ -494,10 +516,14 @@ internal sealed partial class DesktopApp
                             new Run(source.Namespace is { } ns ? $"  {ns}" : "") { FontStyle = FontStyle.Italic }
                         }
                     };
-                    Avalonia.Automation.AutomationProperties.SetName(sourceLine,
-                        source.Namespace is { } displayNamespace ? $"{source.Path}, namespace {displayNamespace}" : source.Path);
-                    ToolTip.SetTip(sourceLine, source.Namespace is { } tipNamespace
-                        ? $"{source.Path}  {tipNamespace}" : source.Path);
+                    Avalonia.Automation.AutomationProperties.SetName(
+                        sourceLine,
+                        source.Namespace is { } displayNamespace ? $"{source.Path}, namespace {displayNamespace}" : source.Path
+                    );
+                    ToolTip.SetTip(
+                        sourceLine,
+                        source.Namespace is { } tipNamespace ? $"{source.Path}  {tipNamespace}" : source.Path
+                    );
                     properties.Children.Add(sourceLine);
                     details.Children.Add(properties);
                 }
@@ -520,7 +546,10 @@ internal sealed partial class DesktopApp
             var apps = new WrapPanel { ItemSpacing = 10, LineSpacing = 10 };
             foreach (var (entry, target) in Entries(group?.Id))
             {
-                var label = InterfaceIcon.Label(entry.TargetId is null ? "Monitor" : "Link", target.Name ?? CatalogIds.Local(target.Id));
+                var label = InterfaceIcon.Label(
+                    entry.TargetId is null ? "Monitor" : "Link",
+                    target.Name ?? CatalogIds.Local(target.Id)
+                );
                 var title = new Button();
                 Avalonia.Automation.AutomationProperties.SetName(title, target.Name ?? CatalogIds.Local(target.Id));
                 DesktopApp.SetCommandHint(title, $"Show details for {target.Name ?? CatalogIds.Local(target.Id)}.");
@@ -562,7 +591,8 @@ internal sealed partial class DesktopApp
                     var toggle = new Button { Classes = { "command" } };
                     var browser = new HyperlinkButton { Content = InterfaceIcon.Label("Link", "Open URL"), IsVisible = false };
                     Avalonia.Automation.AutomationProperties.SetName(browser, "Open URL");
-                    var hasUrl = Uri.TryCreate(target.Url, UriKind.Absolute, out var url) && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps);
+                    var hasUrl = Uri.TryCreate(target.Url, UriKind.Absolute, out var url) &&
+                                 (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps);
                     if (hasUrl && url is not null)
                     {
                         browser.NavigateUri = url;
@@ -629,7 +659,10 @@ internal sealed partial class DesktopApp
                         title,
                         label,
                         cardStatus,
-                        MenuButton($"More actions for {target.Name ?? CatalogIds.Local(target.Id)}", EntryMenu(entry, target, true)),
+                        MenuButton(
+                            $"More actions for {target.Name ?? CatalogIds.Local(target.Id)}",
+                            EntryMenu(entry, target, true)
+                        ),
                         commands
                     )
                 );
@@ -639,8 +672,9 @@ internal sealed partial class DesktopApp
             foreach (var child in Groups(group?.Id))
             {
                 var title = new Button();
-                var label = InterfaceIcon.Label(GroupIcon(child), child.Name);
-                Avalonia.Automation.AutomationProperties.SetName(title, child.Name);
+                var groupTitle = GroupTitle(child);
+                var label = InterfaceIcon.Label(GroupIcon(child), groupTitle);
+                Avalonia.Automation.AutomationProperties.SetName(title, groupTitle);
                 DesktopApp.SetCommandHint(title, $"Show the applications and groups in {child.Name}.");
                 title.Click += (_, _) =>
                 {
@@ -656,7 +690,9 @@ internal sealed partial class DesktopApp
             AddCards("Groups", groups);
             if (overview.Children.Count == 0)
             {
-                overview.Children.Add(new Border { Classes = { "card" }, Child = DesktopApp.Text("No applications or groups here yet.") });
+                overview.Children.Add(
+                    new Border { Classes = { "card" }, Child = DesktopApp.Text("No applications or groups here yet.") }
+                );
             }
 
             var scroll = new ScrollViewer { Content = overview };
@@ -717,16 +753,33 @@ internal sealed partial class DesktopApp
 
             if (group is null)
             {
-                menu.Items.Add(GroupFileMenuAction(createGroupFileLabel, "GroupFileAdd", () => RegisterGroupFileAsync(true), createGroupFileHint));
-                menu.Items.Add(GroupFileMenuAction(linkGroupFileLabel, "GroupFileLink", () => RegisterGroupFileAsync(false), linkGroupFileHint));
+                menu.Items.Add(
+                    GroupFileMenuAction(
+                        createGroupFileLabel,
+                        "GroupFileAdd",
+                        () => RegisterGroupFileAsync(true),
+                        createGroupFileHint
+                    )
+                );
+                menu.Items.Add(
+                    GroupFileMenuAction(
+                        linkGroupFileLabel,
+                        "GroupFileLink",
+                        () => RegisterGroupFileAsync(false),
+                        linkGroupFileHint
+                    )
+                );
                 return menu;
             }
 
             menu.Items.Add(MenuAction("Edit group", "Edit", () => EditGroupAsync(group, group.Id)));
             if (store?.GetGroupFile(group.Id) is { } source && source.RootId == group.Id)
             {
-                menu.Items.Add(GroupFileMenuAction("Reload", "Refresh", () => ChangeLinkedGroupAsync(source, true), reloadGroupFileHint));
+                menu.Items.Add(
+                    GroupFileMenuAction("Reload", "Refresh", () => ChangeLinkedGroupAsync(source, true), reloadGroupFileHint)
+                );
             }
+
             menu.Items.Add(MenuAction(deleteGroupLabel, "Trash", () => DeleteGroupAsync(group), danger: true));
             return menu;
         }
@@ -748,11 +801,7 @@ internal sealed partial class DesktopApp
             var message = linkedRoot is null
                 ? $"Delete {group.Name} and all its contents? Apps being deleted will stop."
                 : $"Remove {group.Name} and all its contents from this catalog? Its apps will stop. The file will stay on disk.\n{linkedRoot.Path}";
-            if (await this._shell!.ShowPromptAsync(
-                    deleteGroupLabel,
-                    DesktopApp.Text(message),
-                    "Delete"
-                ))
+            if (await this._shell!.ShowPromptAsync(deleteGroupLabel, DesktopApp.Text(message), "Delete"))
             {
                 await ChangeCatalogAsync(() => runtime.DeleteGroupAsync(group.Id));
             }
@@ -819,11 +868,7 @@ internal sealed partial class DesktopApp
                     () => ChangeCatalogAsync(() => store!.CopyEntryAsync(entry.Id, entry.GroupBehavior?.GroupId))
                 )
             );
-            menu.Items.Add(
-                MenuAction(
-                    "Copy to group…", "Copy", () => CopyToGroupAsync(entry)
-                )
-            );
+            menu.Items.Add(MenuAction("Copy to group…", "Copy", () => CopyToGroupAsync(entry)));
             menu.Items.Add(
                 MenuAction(
                     isLink ? "Delete link" : "Delete application",
@@ -879,7 +924,7 @@ internal sealed partial class DesktopApp
             };
             Grid.SetColumn(actions, 1);
             details.Children.Add(detailHeader);
-            if (target.Description is { } description)
+            if (target.Description is { } description && !string.IsNullOrWhiteSpace(description))
             {
                 var note = DesktopApp.Text(description);
                 note.FontSize = 12;
@@ -899,7 +944,8 @@ internal sealed partial class DesktopApp
                         () => runtime.Get(entry.Id) is { } state
                             ? state.CanStart ? null : "This application already has work in progress."
                             : "This entry is unavailable.",
-                        hint: () => $"{(target.RunApplication ? "Start" : "Run")} {target.Name ?? CatalogIds.Local(target.Id)}."
+                        hint:
+                        () => $"{(target.RunApplication ? "Start" : "Run")} {target.Name ?? CatalogIds.Local(target.Id)}."
                     ),
                     DesktopApp.Command(
                         "Stop",
@@ -942,11 +988,14 @@ internal sealed partial class DesktopApp
             var edit = DesktopApp.Command(
                 editLabel,
                 () => isLink ? EditLinkAsync(entry, entry.Id) : EditApplicationAsync(entry, entry.Id),
-                hint: () => $"Open the {(isLink ? "link" : "application")} editor for {target.Name ?? CatalogIds.Local(target.Id)}."
+                hint: ()
+                    => $"Open the {(isLink ? "link" : "application")} editor for {target.Name ?? CatalogIds.Local(target.Id)}."
             );
             InterfaceIcon.SetButtonLabel(edit, "Edit", editLabel);
             actions.Children.Add(edit);
-            actions.Children.Add(MenuButton($"More actions for {target.Name ?? CatalogIds.Local(target.Id)}", EntryMenu(entry, target, false)));
+            actions.Children.Add(
+                MenuButton($"More actions for {target.Name ?? CatalogIds.Local(target.Id)}", EntryMenu(entry, target, false))
+            );
             foreach (var action in actions.Children)
             {
                 action.VerticalAlignment = VerticalAlignment.Center;
@@ -996,17 +1045,39 @@ internal sealed partial class DesktopApp
             AddCreateButton(addLinkLabel, CreationKind.Link);
             if (group is null && store is not null)
             {
-                actions.Children.Add(GroupFileCommand(createGroupFileLabel, "GroupFileAdd", () => RegisterGroupFileAsync(true), createGroupFileHint));
-                actions.Children.Add(GroupFileCommand(linkGroupFileLabel, "GroupFileLink", () => RegisterGroupFileAsync(false), linkGroupFileHint));
+                actions.Children.Add(
+                    GroupFileCommand(
+                        createGroupFileLabel,
+                        "GroupFileAdd",
+                        () => RegisterGroupFileAsync(true),
+                        createGroupFileHint
+                    )
+                );
+                actions.Children.Add(
+                    GroupFileCommand(linkGroupFileLabel, "GroupFileLink", () => RegisterGroupFileAsync(false), linkGroupFileHint)
+                );
                 foreach (var failed in store.GroupFiles.Where(static file => file.Error is not null))
                 {
                     actions.Children.Add(DesktopApp.Text($"{failed.Path}: {failed.Error}"));
-                    actions.Children.Add(GroupFileCommand("Reload", "Refresh", () => ChangeLinkedGroupAsync(failed, true),
-                        "Try loading the group file again after fixing the error."));
-                    actions.Children.Add(GroupFileCommand("Unlink", "Link", () => ChangeLinkedGroupAsync(failed, false),
-                        "Remove the failed reference from the catalog and keep the file on disk."));
+                    actions.Children.Add(
+                        GroupFileCommand(
+                            "Reload",
+                            "Refresh",
+                            () => ChangeLinkedGroupAsync(failed, true),
+                            "Try loading the group file again after fixing the error."
+                        )
+                    );
+                    actions.Children.Add(
+                        GroupFileCommand(
+                            "Unlink",
+                            "Link",
+                            () => ChangeLinkedGroupAsync(failed, false),
+                            "Remove the failed reference from the catalog and keep the file on disk."
+                        )
+                    );
                 }
             }
+
             if (owner?.Runtime is { } runtime)
             {
                 AddLifecycleCommand(
@@ -1020,9 +1091,17 @@ internal sealed partial class DesktopApp
 
             if (group is not null && store?.GetGroupFile(group.Id) is { } linked && linked.RootId == group.Id)
             {
-                actions.Children.Add(GroupFileCommand("Edit group", "Edit", () => EditGroupAsync(group, group.Id),
-                    "Edit the group name, options, and preparation steps in the linked file."));
-                actions.Children.Add(GroupFileCommand("Reload", "Refresh", () => ChangeLinkedGroupAsync(linked, true), reloadGroupFileHint));
+                actions.Children.Add(
+                    GroupFileCommand(
+                        "Edit group",
+                        "Edit",
+                        () => EditGroupAsync(group, group.Id),
+                        "Edit the group name, options, and preparation steps in the linked file."
+                    )
+                );
+                actions.Children.Add(
+                    GroupFileCommand("Reload", "Refresh", () => ChangeLinkedGroupAsync(linked, true), reloadGroupFileHint)
+                );
             }
             else if (group is not null)
             {
@@ -1081,8 +1160,9 @@ internal sealed partial class DesktopApp
             }
         }
 
-        Entry? FindLinkTarget(string? groupId) => store?.Current.Applications.FirstOrDefault(entry =>
-            entry.TargetId is null && store.GetGroupFile(entry.Id)?.Path == store.GetGroupFile(groupId)?.Path);
+        Entry? FindLinkTarget(string? groupId) => store?.Current.Applications.FirstOrDefault(entry
+            => entry.TargetId is null && store.GetGroupFile(entry.Id)?.Path == store.GetGroupFile(groupId)?.Path
+        );
 
         async Task CreateAsync(CreationKind kind, string? groupId)
         {
@@ -1098,16 +1178,7 @@ internal sealed partial class DesktopApp
                     await EditGroupAsync(new(id, "", new(groupId), []), null);
                     break;
                 case CreationKind.Link when FindLinkTarget(groupId) is { } target:
-                    await EditLinkAsync(
-                        new(
-                            id,
-                            null,
-                            target.Id,
-                            new(groupId),
-                            []
-                        ),
-                        null
-                    );
+                    await EditLinkAsync(new(id, null, target.Id, new(groupId), []), null);
                     break;
                 case CreationKind.Application:
                     await EditApplicationAsync(
@@ -1117,8 +1188,13 @@ internal sealed partial class DesktopApp
                             null,
                             new(groupId),
                             [],
-                            LaunchStep: new("launch", "Launch", null, [],
-                                store.GetGroupFile(groupId) is null ? null : CatalogStore.ConfigDirectoryToken)
+                            LaunchStep: new(
+                                "launch",
+                                "Launch",
+                                null,
+                                [],
+                                store.GetGroupFile(groupId) is null ? null : CatalogStore.ConfigDirectoryToken
+                            )
                         ),
                         null
                     );
@@ -1138,8 +1214,10 @@ internal sealed partial class DesktopApp
             }
             catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or IOException
                                                   or UnauthorizedAccessException or CatalogValidationException
-                                                  or KeyNotFoundException or InvalidDataException or System.Text.Json.JsonException)
+                                                  or KeyNotFoundException or InvalidDataException
+                                                  or System.Text.Json.JsonException)
             {
+                LogCatalogRejection(exception);
                 await this._shell!.ShowPromptAsync(
                     "Catalog change failed",
                     DesktopApp.Text(exception.Message),
@@ -1168,11 +1246,20 @@ internal sealed partial class DesktopApp
                     if (source is not null && source.RootId == originalId && owner?.Runtime is { } runtime)
                     {
                         return await SaveDefinitionAsync(() => runtime.SaveLinkedRootAsync(
-                            source.RegistrationId, updated, groupNamespace ?? "", document));
+                                source.RegistrationId,
+                                updated,
+                                groupNamespace ?? "",
+                                document
+                            )
+                        );
                     }
 
-                    return await SaveDefinitionAsync(() => store.CommitAsync(ownerId,
-                        current => CatalogEdits.SaveGroup(current, updated, originalId), expectedSource: document));
+                    return await SaveDefinitionAsync(() => store.CommitAsync(
+                            ownerId,
+                            current => CatalogEdits.SaveGroup(current, updated, originalId),
+                            expectedSource: document
+                        )
+                    );
                 },
                 source
             );
@@ -1194,8 +1281,12 @@ internal sealed partial class DesktopApp
                 originalId,
                 async updated =>
                 {
-                    return await SaveDefinitionAsync(() => store.CommitAsync(ownerId,
-                        current => CatalogEdits.SaveEntry(current, updated, originalId), expectedSource: document));
+                    return await SaveDefinitionAsync(() => store.CommitAsync(
+                            ownerId,
+                            current => CatalogEdits.SaveEntry(current, updated, originalId),
+                            expectedSource: document
+                        )
+                    );
                 },
                 store.GetGroupFile(ownerId) is null ? null : CatalogStore.ConfigDirectoryToken,
                 store.GetGroupFile(ownerId)?.Namespace
@@ -1217,15 +1308,30 @@ internal sealed partial class DesktopApp
                 link,
                 async updated =>
                 {
-                    return await SaveDefinitionAsync(() => store.CommitAsync(ownerId,
-                        current => CatalogEdits.SaveEntry(current, updated, originalId), expectedSource: document));
+                    return await SaveDefinitionAsync(() => store.CommitAsync(
+                            ownerId,
+                            current => CatalogEdits.SaveEntry(current, updated, originalId),
+                            expectedSource: document
+                        )
+                    );
                 },
                 store.GetGroupFile(ownerId)?.Namespace
             );
             this.ShowPage(window, dialog);
         }
 
-        string GroupIcon(Group group) => store?.GetGroupFile(group.Id)?.RootId == group.Id ? "LinkedFolder" : "Folder";
+        string GroupIcon(Group group)
+        {
+            var linked = store?.GetGroupFile(group.Id)?.RootId == group.Id;
+            var excluded = group.GroupBehavior?.IncludeInFolderActions == false;
+            return (linked, excluded) switch
+            {
+                (false, false) => "Folder",
+                (true, false) => "LinkedFolder",
+                (false, true) => "ExcludedFolder",
+                (true, true) => "ExcludedLinkedFolder"
+            };
+        }
 
         async Task CopyToGroupAsync(Entry entry)
         {
@@ -1235,7 +1341,10 @@ internal sealed partial class DesktopApp
             }
 
             var groups = store.Current.Groups.Where(group => entry.TargetId is null ||
-                store.GetGroupFile(group.Id)?.RegistrationId == store.GetGroupFile(entry.TargetId)?.RegistrationId).ToArray();
+                                                             store.GetGroupFile(group.Id)?.RegistrationId ==
+                                                             store.GetGroupFile(entry.TargetId)?.RegistrationId
+                )
+                .ToArray();
             var labels = groups.Select(group => $"{group.Name} ({CatalogIds.Local(group.Id)})").ToList();
             var allowRoot = entry.TargetId is null || store.GetGroupFile(entry.TargetId) is null;
             if (allowRoot)
@@ -1268,6 +1377,27 @@ internal sealed partial class DesktopApp
                 await OfferReloadAsync(changed);
                 return changed.Message;
             }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException
+                                                  or CatalogValidationException or KeyNotFoundException or InvalidDataException
+                                                  or System.Text.Json.JsonException)
+            {
+                LogCatalogRejection(exception);
+                throw;
+            }
+        }
+
+        void LogCatalogRejection(Exception exception)
+        {
+            // CatalogDocumentStore records document write I/O failures at the storage boundary.
+            if (exception is not (IOException or UnauthorizedAccessException))
+            {
+                logging?.Factory.CreateLogger<DesktopApp>()
+                    .LogWarning(
+                        "Catalog change rejected ({ErrorType}, {ErrorCode})",
+                        exception.GetType().Name,
+                        exception.HResult
+                    );
+            }
         }
 
         async Task<bool> CheckGroupSourceAsync(string? id)
@@ -1286,8 +1416,13 @@ internal sealed partial class DesktopApp
 
         async Task OfferReloadAsync(GroupFileChangedException changed)
         {
+            logging?.Factory.CreateLogger<DesktopApp>()
+                .LogWarning("Catalog operation interrupted because the linked file changed");
             if (owner?.Runtime is { } runtime && await this._shell!.ShowPromptAsync(
-                    "Group file changed", DesktopApp.Text(changed.Message), "Stop apps and reload"))
+                    "Group file changed",
+                    DesktopApp.Text(changed.Message),
+                    "Stop apps and reload"
+                ))
             {
                 await ChangeCatalogAsync(() => runtime.ReloadGroupFileAsync(changed.RegistrationId));
             }
@@ -1298,14 +1433,16 @@ internal sealed partial class DesktopApp
             if (owner?.Runtime is not { } runtime || !await this._shell!.ShowPromptAsync(
                     reload ? "Reload linked group" : "Unlink group",
                     DesktopApp.Text(source.Path),
-                    reload ? "Stop apps and reload" : "Stop apps and unlink"))
+                    reload ? "Stop apps and reload" : "Stop apps and unlink"
+                ))
             {
                 return;
             }
 
             await ChangeCatalogAsync(() => reload
                 ? runtime.ReloadGroupFileAsync(source.RegistrationId)
-                : runtime.UnlinkGroupFileAsync(source.RegistrationId));
+                : runtime.UnlinkGroupFileAsync(source.RegistrationId)
+            );
         }
 
         async Task RegisterGroupFileAsync(bool create)
@@ -1319,42 +1456,70 @@ internal sealed partial class DesktopApp
             var body = new StackPanel { Spacing = 8 };
             if (create)
             {
-                body.Children.Add(new FieldLabel(name, "Group name", "The name shown for this group in the catalog.", required: true));
+                body.Children.Add(
+                    new FieldLabel(name, "Group name", "The name shown for this group in the catalog.", required: true)
+                );
                 body.Children.Add(name);
-                body.Children.Add(new FieldLabel(groupNamespace, "Namespace", "A prefix for the IDs defined in this group file.",
-                    required: false));
+                body.Children.Add(
+                    new FieldLabel(
+                        groupNamespace,
+                        "Namespace",
+                        "A prefix for the IDs defined in this group file.",
+                        required: false
+                    )
+                );
                 body.Children.Add(groupNamespace);
             }
 
-            var browse = GroupFileCommand("Browse", "GroupFileBrowse", BrowseAsync,
-                create ? "Choose a location and filename for the new group." : "Locate an existing group JSON file.");
+            var browse = GroupFileCommand(
+                "Browse",
+                "GroupFileBrowse",
+                BrowseAsync,
+                create ? "Choose a location and filename for the new group." : "Locate an existing group JSON file."
+            );
             var pathRow = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, Children = { path, browse } };
             Grid.SetColumn(browse, 1);
-            body.Children.Add(new FieldLabel(path, "Group file path",
-                create ? "The absolute path where the new group file will be saved." : "The absolute path to an existing group JSON file.",
-                required: true));
+            body.Children.Add(
+                new FieldLabel(
+                    path,
+                    "Group file path",
+                    create
+                        ? "The absolute path where the new group file will be saved."
+                        : "The absolute path to an existing group JSON file.",
+                    required: true
+                )
+            );
             body.Children.Add(pathRow);
             body.Children.Add(status);
-            if (await this._shell!.ShowPromptAsync(title, body, create ? "Create" : "Link", () =>
-                {
-                    if (path.Text is not { } value || !Path.IsPathFullyQualified(value) ||
-                        (create && (string.IsNullOrWhiteSpace(name.Text) ||
-                                    (!string.IsNullOrWhiteSpace(groupNamespace.Text) &&
-                                     !CatalogValidation.IsValidId(groupNamespace.Text.Trim())))))
+            if (await this._shell!.ShowPromptAsync(
+                    title,
+                    body,
+                    create ? "Create" : "Link",
+                    () =>
                     {
-                        status.Text = create
-                            ? "Enter an absolute path and group name. If supplied, use letters, digits, dots, underscores, or hyphens in the namespace."
-                            : "Enter the absolute path to an existing group file.";
-                        return false;
-                    }
+                        if (path.Text is not { } value || !Path.IsPathFullyQualified(value) || (create &&
+                                (string.IsNullOrWhiteSpace(name.Text) || (!string.IsNullOrWhiteSpace(groupNamespace.Text) &&
+                                                                          !CatalogValidation.IsValidId(
+                                                                              groupNamespace.Text.Trim()
+                                                                          )))))
+                        {
+                            status.Text = create
+                                ? "Enter an absolute path and group name. If supplied, use letters, digits, dots, underscores, or hyphens in the namespace."
+                                : "Enter the absolute path to an existing group file.";
+                            return false;
+                        }
 
-                    return true;
-                }))
+                        return true;
+                    }
+                ))
             {
                 if (create && File.Exists(path.Text!))
                 {
-                    if (await this._shell!.ShowPromptAsync("Group file already exists",
-                            DesktopApp.Text(path.Text!), "Link existing file"))
+                    if (await this._shell!.ShowPromptAsync(
+                            "Group file already exists",
+                            DesktopApp.Text(path.Text!),
+                            "Link existing file"
+                        ))
                     {
                         await ChangeCatalogAsync(() => store!.AddGroupFileAsync(path.Text!, permanent: true));
                     }
@@ -1363,7 +1528,8 @@ internal sealed partial class DesktopApp
                 {
                     await ChangeCatalogAsync(() => create
                         ? store!.CreateGroupFileAsync(path.Text!, name.Text!.Trim(), groupNamespace.Text?.Trim())
-                        : store!.AddGroupFileAsync(path.Text!, permanent: true));
+                        : store!.AddGroupFileAsync(path.Text!, permanent: true)
+                    );
                 }
             }
 
@@ -1373,12 +1539,12 @@ internal sealed partial class DesktopApp
                 {
                     var storage = window.StorageProvider;
                     using var selected = create
-                        ? await storage.SaveFilePickerAsync(new FilePickerSaveOptions
-                        {
-                            Title = title,
-                            SuggestedFileName = suggestedFileName,
-                            ShowOverwritePrompt = false
-                        })
+                        ? await storage.SaveFilePickerAsync(
+                            new FilePickerSaveOptions
+                            {
+                                Title = title, SuggestedFileName = suggestedFileName, ShowOverwritePrompt = false
+                            }
+                        )
                         : (await storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = title })).FirstOrDefault();
                     if (selected?.TryGetLocalPath() is { } selectedPath)
                     {
@@ -1388,6 +1554,12 @@ internal sealed partial class DesktopApp
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
                 {
+                    logging?.Factory.CreateLogger<DesktopApp>()
+                        .LogError(
+                            "Catalog file selection failed ({ErrorType}, {ErrorCode})",
+                            error.GetType().Name,
+                            error.HResult
+                        );
                     status.Text = error.Message;
                 }
             }
@@ -1457,7 +1629,7 @@ internal sealed partial class DesktopApp
         {
             var (text, scriptStyle, scriptGlyph) = scriptStatus switch
             {
-                ScriptRunResult.NotRun => ("Not run yet", "secondary", "Code"),
+                ScriptRunResult.NotRun => ("Not run yet", "secondary", "NotRun"),
                 ScriptRunResult.Succeeded => ("Succeeded", "running", "Check"),
                 ScriptRunResult.Failed => (snapshot?.Activity ?? "Failed", "failed", "Failure"),
                 ScriptRunResult.Cancelled => ("Cancelled", "secondary", "Cancel")

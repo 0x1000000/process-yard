@@ -4,7 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using ProcessYard.Core;
-using ProcessYard.Core.Automation;
+using ProcessYard.Automation;
 using ProcessYard.Core.Runtime;
 using Xunit;
 
@@ -20,11 +20,14 @@ public sealed class AutomationTests
         {
             var primary = Path.Combine(directory.FullName, "managed-apps.json");
             var source = Path.Combine(directory.FullName, "project.json");
-            await File.WriteAllTextAsync(source, """
+            await File.WriteAllTextAsync(
+                source,
+                """
                 {"namespace":"project","groups":[{"id":"root","name":"Project"}],"applications":[
                   {"id":"app","name":"App","groupBehavior":{"groupId":"root"},"runApplication":false,
                    "preparationSteps":[{"id":"prep","name":"Prep","script":"exit 0"}]}]}
-                """);
+                """
+            );
             var store = await CatalogStore.OpenAsync(primary);
             var socket = new TcpListener(IPAddress.Loopback, 0);
             socket.Start();
@@ -56,11 +59,14 @@ public sealed class AutomationTests
             }
 
             var other = Path.Combine(directory.FullName, "other.json");
-            await File.WriteAllTextAsync(other, """
+            await File.WriteAllTextAsync(
+                other,
+                """
                 {"namespace":"other","groups":[{"id":"root","name":"Other"}],"applications":[
                   {"id":"app","name":"App","groupBehavior":{"groupId":"root"},"runApplication":false,
                    "preparationSteps":[{"id":"prep","name":"Prep","script":"exit 0"}]}]}
-                """);
+                """
+            );
             await store.AddGroupFileAsync(other, permanent: false);
             var ambiguous = await CallAsync("update_definition", """{"kind":"group","id":"root","patch":{"name":"Changed"}}""");
             Assert.True(ambiguous.Error);
@@ -75,8 +81,10 @@ public sealed class AutomationTests
 
             async Task AddAsync(string mode)
             {
-                var result = await CallAsync("add_group_file",
-                    $$"""{"path":"{{JsonEncodedText.Encode(source)}}","mode":"{{JsonEncodedText.Encode(mode)}}"}""");
+                var result = await CallAsync(
+                    "add_group_file",
+                    $$"""{"path":"{{JsonEncodedText.Encode(source)}}","mode":"{{JsonEncodedText.Encode(mode)}}"}"""
+                );
                 Assert.False(result.Error);
                 Assert.Equal("""{"accepted":true}""", result.Text);
             }
@@ -84,8 +92,8 @@ public sealed class AutomationTests
             async Task<(bool Error, string Text)> CallAsync(string toolName, string arguments)
             {
                 var body = $$$"""
-                    {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"{{{toolName}}}","arguments":{{{arguments}}} } }
-                    """;
+                              {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"{{{toolName}}}","arguments":{{{arguments}}} } }
+                              """;
                 using var request = new StringContent(body, Encoding.UTF8, "application/json");
                 using var response = await client.PostAsync("/mcp", request);
                 response.EnsureSuccessStatusCode();
@@ -112,7 +120,10 @@ public sealed class AutomationTests
         public Task<int?> PrepareAsync(Preparation step, Action<OutputStream, string> output, CancellationToken cancellationToken)
             => Task.FromResult<int?>(0);
 
-        public Task<int> LaunchAsync(Launch launch, Action started, Action<OutputStream, string> output,
+        public Task<int> LaunchAsync(
+            Launch launch,
+            Action started,
+            Action<OutputStream, string> output,
             CancellationToken cancellationToken)
         {
             started();

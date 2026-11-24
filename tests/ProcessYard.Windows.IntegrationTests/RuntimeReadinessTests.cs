@@ -84,10 +84,15 @@ public sealed class RuntimeReadinessTests
             var timeoutEvent = Assert.IsType<Transition<RunSnapshot>>(timedOut?.Observation);
             Assert.Equal("alias", timeoutEvent.Snapshot.Id);
             Assert.False(timeoutEvent.Exited);
-            var pidLine = Assert.Single(runtime.ReadOutput("app", "launch")!.Entries);
+            var timedOutLines = runtime.ReadOutput("app", "launch")!.Entries;
+            var pidLine = Assert.Single(timedOutLines, static line => line.Stream == OutputStream.Stdout);
+            var diagnostic = Assert.Single(timedOutLines, static line => line.Stream == OutputStream.Manager);
+            Assert.Equal("The startup keyword was not observed before the deadline.", diagnostic.Text);
             Assert.StartsWith("pid:", pidLine.Text);
             using var process = Process.GetProcessById(int.Parse(pidLine.Text.AsSpan(4), CultureInfo.InvariantCulture));
             Assert.False(process.HasExited);
+            Assert.Equal(process.Id, runtime.Get("app")?.ProcessId);
+            Assert.Equal(process.Id, runtime.Get("alias")?.ProcessId);
 
             await File.WriteAllTextAsync(readyGate, "", deadline.Token);
             var ready = await runtime.WaitForStatusAsync(
@@ -100,15 +105,17 @@ public sealed class RuntimeReadinessTests
             Assert.Equal(WaitOutcome.Matched, ready?.Outcome);
             Assert.Equal("app", ready?.Observation?.Snapshot.TargetId);
             Assert.Equal(timeoutEvent.Snapshot.StartedAt, ready?.Observation?.Snapshot.StartedAt);
+            Assert.Equal(process.Id, runtime.Get("app")?.ProcessId);
             Assert.False(process.HasExited);
             Assert.Equal(
-                new[] { pidLine.Text, "READY" },
+                new[] { pidLine.Text, diagnostic.Text, "READY" },
                 runtime.ReadOutput("alias", "launch")!.Entries.Select(static line => line.Text)
             );
 
             using var stopped = await client.PostAsync("/api/v1/managed-apps/app/stop", null, deadline.Token);
             Assert.Equal(HttpStatusCode.OK, stopped.StatusCode);
             Assert.True(process.HasExited);
+            Assert.Null(runtime.Get("app")?.ProcessId);
             var historical = await runtime.WaitForStatusAsync(
                 "alias",
                 [ProcessState.StartupTimedOut],
@@ -137,6 +144,8 @@ public sealed class RuntimeReadinessTests
                 deadline.Token
             );
             Assert.Equal(WaitOutcome.Matched, waiting?.Outcome);
+            var restartedPid = Assert.IsType<int>(runtime.Get("app")?.ProcessId);
+            Assert.NotEqual(process.Id, restartedPid);
             Assert.False(waitingRequest.IsCompleted);
             await caller.CancelAsync();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
@@ -162,8 +171,10 @@ public sealed class RuntimeReadinessTests
                 int.Parse(remainingOutput[0].Text.AsSpan(4), CultureInfo.InvariantCulture)
             );
             Assert.False(retainedProcess.HasExited);
+            Assert.Equal(retainedProcess.Id, restartedPid);
             await runtime.StopAsync("alias").WaitAsync(deadline.Token);
             Assert.True(retainedProcess.HasExited);
+            Assert.Null(runtime.Get("alias")?.ProcessId);
         }
         finally
         {

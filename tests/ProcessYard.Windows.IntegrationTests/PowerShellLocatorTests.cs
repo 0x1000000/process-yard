@@ -10,47 +10,87 @@ namespace ProcessYard.Windows.IntegrationTests;
 public sealed class PowerShellLocatorTests
 {
     [Fact]
-    public async Task ChoosesNewestVersionAndKeepsCandidateOrderOnTies()
+    public void IncludesPackageSpecificAndBareAliases()
     {
-        string[] paths = ["standard", "older", "invalid", "newest", "same-version", "NEWEST"];
-        var versions = new Dictionary<string, Version?>
-        {
-            ["standard"] = new(7, 4),
-            ["older"] = new(7, 3),
-            ["invalid"] = null,
-            ["newest"] = new(7, 6),
-            ["same-version"] = new(7, 6)
-        };
-        var locator = new PowerShellLocator(() => paths, static () => "legacy", path => Task.FromResult(versions[path]));
+        var aliases = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Microsoft",
+            "WindowsApps"
+        );
+        var package = Path.Combine(aliases, "Microsoft.PowerShell_8wekyb3d8bbwe");
+        var path = string.Join(Path.PathSeparator, package, aliases);
 
-        Assert.Equal("newest", await locator.LocateAsync(CancellationToken.None));
-        versions["standard"] = new(7, 6);
-        locator = new(() => paths, static () => "legacy", path => Task.FromResult(versions[path]));
-        Assert.Equal("standard", await locator.LocateAsync(CancellationToken.None));
+        var candidates = PowerShellLocator.GetCandidates(path);
+
+        Assert.Contains(Path.Combine(aliases, "pwsh.exe"), candidates);
+        Assert.Contains(Path.Combine(package, "pwsh.exe"), candidates);
+    }
+
+    [Theory]
+    [InlineData("Windows error 5: Access is denied.")]
+    [InlineData("Timed out after 5 seconds.")]
+    [InlineData("Exited with code 17.")]
+    [InlineData("Unexpected version output.")]
+    public async Task RejectsUnsupportedVersionsAndCachesLegacyFallback(string failure)
+    {
+        string[] paths = ["older", "newest", "same-version", "NEWEST"];
+        var versions = new Dictionary<string, Version> { ["older"] = new(6, 0), ["legacy"] = new(5, 1) };
+        var checkedPaths = new List<string>();
+        var locator = new PowerShellLocator(
+            () => paths,
+            path =>
+            {
+                checkedPaths.Add(path);
+                return Task.FromResult<(Version?, string?)>(
+                    path is "older" or "legacy" ? (versions[path], null) : (null, failure)
+                );
+            },
+            "legacy"
+        );
+
+        var result = await locator.LocateAsync(CancellationToken.None);
+        Assert.Same(result, await locator.LocateAsync(CancellationToken.None));
+        Assert.Equal("legacy", result.Executable);
+        Assert.Equal(["older", "newest", "same-version", "legacy"], checkedPaths);
+        Assert.Equal(
+            [
+                "PowerShell version probe failed for 'older': Unsupported version 6.0.",
+                $"PowerShell version probe failed for 'newest': {failure}",
+                $"PowerShell version probe failed for 'same-version': {failure}"
+            ],
+            result.Diagnostics
+        );
     }
 
     [Fact]
-    public async Task SharesDiscoveryWhenOneWaiterCancelsAndCachesFallback()
+    public async Task RanksModernCandidatesBeforeProbingLegacy()
     {
-        var pending = new TaskCompletionSource<Version?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var probes = new List<string>();
+        var versions = new Dictionary<string, Version> { ["older"] = new(7, 4), ["first"] = new(7, 6), ["second"] = new(7, 6) };
         var locator = new PowerShellLocator(
-            static () => ["modern"],
-            static () => "legacy",
-            path =>
-            {
-                probes.Add(path);
-                return path == "modern" ? pending.Task : Task.FromResult<Version?>(new(5, 1));
-            });
+            static () => ["older", "first", "second"],
+            path => Task.FromResult<(Version?, string?)>((versions[path], null)),
+            "legacy"
+        );
+
+        var first = await locator.LocateAsync(CancellationToken.None);
+        var second = await Assert.IsType<Lazy<Task<PowerShellLocator.Selection>>>(first.Next).Value;
+        var third = await Assert.IsType<Lazy<Task<PowerShellLocator.Selection>>>(second.Next).Value;
+        Assert.Equal(new[] { "first", "second", "older" }, new[] { first.Executable, second.Executable, third.Executable });
+    }
+
+    [Fact]
+    public async Task SharesDiscoveryWhenOneWaiterCancels()
+    {
+        var pending = new TaskCompletionSource<(Version?, string?)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var locator = new PowerShellLocator(static () => [], _ => pending.Task, "legacy");
         using var cancellation = new CancellationTokenSource();
         var cancelled = locator.LocateAsync(cancellation.Token);
         var remaining = locator.LocateAsync(CancellationToken.None);
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
-        pending.SetResult(null);
-        Assert.Equal("legacy", await remaining);
-        Assert.Equal("legacy", await locator.LocateAsync(CancellationToken.None));
-        Assert.Equal(["modern", "legacy"], probes);
+        pending.SetResult((new(5, 1), null));
+        Assert.Equal("legacy", (await remaining).Executable);
+        Assert.Same(await remaining, await locator.LocateAsync(CancellationToken.None));
     }
 
     [Fact]
@@ -70,16 +110,18 @@ public sealed class PowerShellLocatorTests
             var stable = Path.Combine(directory.FullName, "stable.exe");
             File.Copy(unresponsive, preview);
             File.Copy(unresponsive, stable);
-            Assert.Equal(new Version(7, 6, 1), await PowerShellLocator.ProbeAsync(stable));
+            var runner = new WindowsProcessRunner();
+            Assert.Equal((new Version(7, 6, 1), (string?)null), await runner.ProbePowerShellAsync(stable));
             var elapsed = Stopwatch.StartNew();
-            var results = await Task.WhenAll(PowerShellLocator.ProbeAsync(preview), PowerShellLocator.ProbeAsync(unresponsive))
+            var results = await Task.WhenAll(runner.ProbePowerShellAsync(preview), runner.ProbePowerShellAsync(unresponsive))
                 .WaitAsync(TimeSpan.FromSeconds(15));
-            Assert.All(results, static version => Assert.Null(version));
+            Assert.All(results, static result => Assert.Null(result.Version));
+            Assert.Equal("Timed out after 5 seconds.", results[1].Failure);
             Assert.True(elapsed.Elapsed >= TimeSpan.FromSeconds(4));
         }
         finally
         {
-            for (var attempt = 1; ; attempt++)
+            for (var attempt = 1;; attempt++)
             {
                 try
                 {
@@ -97,21 +139,32 @@ public sealed class PowerShellLocatorTests
     [Theory]
     [InlineData(PreparationMode.Wait)]
     [InlineData(PreparationMode.Detached)]
-    public async Task MissingPowerShellReportsStderrAndExitCodeOne(PreparationMode mode)
+    public async Task MissingPowerShellReportsManagerOutputAndExitCodeOne(PreparationMode mode)
     {
         var probes = 0;
-        var locator = new PowerShellLocator(static () => [], static () => "legacy", _ =>
-        {
-            probes++;
-            return Task.FromResult<Version?>(null);
-        });
+        var locator = new PowerShellLocator(
+            static () => [],
+            _ =>
+            {
+                probes++;
+                return Task.FromResult<(Version?, string?)>((null, null));
+            },
+            "legacy"
+        );
         var runner = new WindowsProcessRunner(null, locator);
         var preparation = new Preparation("script", "Script", "exit 0", Mode: mode);
         var directory = Directory.CreateTempSubdirectory("ProcessYardMissingShell");
         try
         {
             var catalog = await CatalogStore.OpenAsync(ManagerSession.DefaultCatalogPath(directory.FullName));
-            var entry = new Entry("target", "Target", null, null, [preparation], RunApplication: false);
+            var entry = new Entry(
+                "target",
+                "Target",
+                null,
+                null,
+                [preparation],
+                RunApplication: false
+            );
             await catalog.CommitAsync(current => CatalogEdits.SaveEntry(current, entry));
             await using var runtime = new RuntimeManager(catalog, runner, new());
             await runtime.StartAsync(entry.Id).WaitAsync(TimeSpan.FromSeconds(10));
@@ -119,11 +172,25 @@ public sealed class PowerShellLocatorTests
             var step = Assert.Single(runtime.Describe(entry.Id)!.Steps!);
             Assert.Equal(ProcessState.Failed, step.State);
             Assert.Equal(1, step.ExitCode);
-            var line = Assert.Single(runtime.ReadOutput(entry.Id, preparation.Id)!.Entries);
-            Assert.Equal(OutputStream.Stderr, line.Stream);
-            Assert.Equal("PowerShell was not found. Install PowerShell 7 or make pwsh.exe available on PATH, then restart ProcessYard.", line.Text);
-            Assert.Null(await locator.LocateAsync(CancellationToken.None));
-            Assert.Equal(1, probes);
+            var lines = runtime.ReadOutput(entry.Id, preparation.Id)!.Entries;
+            Assert.Collection(
+                lines,
+                line =>
+                {
+                    Assert.Equal(OutputStream.Manager, line.Stream);
+                    Assert.Equal(
+                        "No usable PowerShell executable was found. Check the probe diagnostics and retry after fixing the PowerShell installation.",
+                        line.Text
+                    );
+                },
+                line =>
+                {
+                    Assert.Equal(OutputStream.Manager, line.Stream);
+                    Assert.Equal("Preparation step 'Script' exited with code 1.", line.Text);
+                }
+            );
+            Assert.Null((await locator.LocateAsync(CancellationToken.None)).Executable);
+            Assert.Equal(2, probes);
         }
         finally
         {

@@ -12,7 +12,7 @@ public sealed record OutputLine(
 
 public sealed record OutputPage(ImmutableArray<OutputLine> Entries, long? OldestSequence, long? NewestSequence, bool Truncated);
 
-public sealed class OutputBuffer(string targetId, string stepId, int lineLimit, int characterLimit)
+internal sealed class OutputBuffer(string targetId, string stepId, int lineLimit, int characterLimit)
 {
     private readonly Lock _gate = new();
     private readonly Queue<OutputLine> _lines = new();

@@ -10,10 +10,12 @@ internal sealed class FieldLabel : WrapPanel
 {
     internal const string HelpIconClass = "field-help";
     private const string HelpGlyph = "ⓘ";
+
     private readonly TextBlock _required = new()
     {
         Text = "* ", Classes = { "failed" }, VerticalAlignment = VerticalAlignment.Center
     };
+
     private readonly TextBlock _title = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly string _label;
 
@@ -22,10 +24,7 @@ internal sealed class FieldLabel : WrapPanel
         this._label = label;
         AutomationProperties.SetName(field, label);
         AutomationProperties.SetHelpText(field, hint);
-        this.Children.Add(new StackPanel
-        {
-            Orientation = Orientation.Horizontal, Children = { this._required, this._title }
-        });
+        this.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { this._required, this._title } });
         this.Children.Add(CreateHelp(label, hint));
         SetTitleHint(this, hint);
         this.SetRequired(required);

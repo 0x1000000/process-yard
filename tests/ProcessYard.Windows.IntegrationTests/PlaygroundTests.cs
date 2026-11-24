@@ -197,24 +197,30 @@ public sealed class PlaygroundTests
 
         await File.WriteAllTextAsync(playground.PathTo("build-input"), "valid:before-delete");
         await playground.Store.CommitAsync(document =>
-        {
-            var template = document.Applications.Single(static entry => entry.Id == "watcher");
-            var edited = CatalogEdits.SaveEntry(document,
-                template with { Id = "outside", Name = "Outside watcher", GroupBehavior = new("links") });
-            return CatalogEdits.SaveEntry(edited, new("outside-link", null, "outside", new("parent"), []));
-        });
+            {
+                var template = document.Applications.Single(static entry => entry.Id == "watcher");
+                var edited = CatalogEdits.SaveEntry(
+                    document,
+                    template with { Id = "outside", Name = "Outside watcher", GroupBehavior = new("links") }
+                );
+                return CatalogEdits.SaveEntry(edited, new("outside-link", null, "outside", new("parent"), []));
+            }
+        );
 
         await playground.CallAsync("start_managed_app", """{"id":"outside","wait":0}""");
         await playground.CallAsync("start_managed_app", """{"id":"watcher","wait":0}""");
         await EventuallyAsync(async ()
             => Text((await playground.CallAsync("get_managed_app", """{"id":"watcher"}"""))["runtime"]!, "state") ==
-               "WaitingAfterSuccess" &&
-               Text((await playground.CallAsync("get_managed_app", """{"id":"outside"}"""))["runtime"]!, "state") ==
-               "WaitingAfterSuccess"
+            "WaitingAfterSuccess" && Text(
+                (await playground.CallAsync("get_managed_app", """{"id":"outside"}"""))["runtime"]!,
+                "state"
+            ) == "WaitingAfterSuccess"
         );
         var output = await playground.CallAsync("get_step_output", """{"id":"watcher","stepId":"launch"}""");
-        var pidLine = output["entries"]!.AsArray().Select(static entry => Text(entry!, "text"))
-            .OfType<string>().Single(static line => line.StartsWith("pid:", StringComparison.Ordinal));
+        var pidLine = output["entries"]!.AsArray()
+            .Select(static entry => Text(entry!, "text"))
+            .OfType<string>()
+            .Single(static line => line.StartsWith("pid:", StringComparison.Ordinal));
         using var watcher = Process.GetProcessById(int.Parse(pidLine.AsSpan("pid:".Length), CultureInfo.InvariantCulture));
         await playground.CallAsync("delete_definition", """{"kind":"group","id":"parent"}""");
         Assert.True(watcher.HasExited);
@@ -230,8 +236,8 @@ public sealed class PlaygroundTests
         );
 
         Assert.All(
-            playground.Diagnostics.Read().Where(static entry =>
-                entry.Tool is not ("start_managed_app" or "get_managed_app" or "get_step_output")),
+            playground.Diagnostics.Read()
+                .Where(static entry => entry.Tool is not ("start_managed_app" or "get_managed_app" or "get_step_output")),
             static entry =>
             {
                 Assert.Null(entry.Arguments);

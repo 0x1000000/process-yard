@@ -13,10 +13,10 @@ public sealed class CoreTests
     public void CatalogReadsAndWritesPreparationScriptType(string field, string expectedType)
     {
         var json = $$"""
-            {"groups":[{"id":"group","name":"Group","preparationSteps":[
-                {"id":"prepare","name":"Prepare","script":"exit 17"{{field}}}
-            ]}],"applications":[]}
-            """;
+                     {"groups":[{"id":"group","name":"Group","preparationSteps":[
+                         {"id":"prepare","name":"Prepare","script":"exit 17"{{field}}}
+                     ]}],"applications":[]}
+                     """;
         var catalog = Assert.IsType<Catalog>(System.Text.Json.JsonSerializer.Deserialize(json, ProcessYardJson.Default.Catalog));
         var step = Assert.Single(Assert.Single(catalog.Groups).PreparationSteps);
         Assert.Equal(expectedType, step.ScriptType);
@@ -25,7 +25,8 @@ public sealed class CoreTests
         {
             CatalogValidation.Validate(catalog);
             using var saved = System.Text.Json.JsonDocument.Parse(
-                System.Text.Json.JsonSerializer.Serialize(catalog, ProcessYardJson.Default.Catalog));
+                System.Text.Json.JsonSerializer.Serialize(catalog, ProcessYardJson.Default.Catalog)
+            );
             var writtenStep = saved.RootElement.GetProperty("groups")[0].GetProperty("preparationSteps")[0];
             Assert.Equal("ps", writtenStep.GetProperty("scriptType").GetString());
             Assert.Equal("exit 17", writtenStep.GetProperty("script").GetString());

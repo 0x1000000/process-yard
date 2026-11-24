@@ -1,5 +1,10 @@
 namespace ProcessYard.Windows;
 
+internal static class EnvironmentVariableNames
+{
+    internal const string OutputEncoding = "PROCESSYARD_OUTPUT_ENCODING";
+}
+
 internal static class NativeLibraryNames
 {
     internal const string Kernel32 = "kernel32.dll";

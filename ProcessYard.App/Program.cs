@@ -1,11 +1,11 @@
 using Avalonia;
+using Microsoft.Extensions.Logging;
 #if DEBUG
 using ProcessYard.App.DebugUi;
 #endif
 using ProcessYard.App.Hosting;
 using ProcessYard.Automation;
 using ProcessYard.Core;
-using ProcessYard.Core.Automation;
 using ProcessYard.Core.Runtime;
 using ProcessYard.Windows;
 using ProcessYard.Windows.Startup;
@@ -63,9 +63,15 @@ internal static class Program
             return 0;
         }
 
+        using var logging = new DesktopLogging(directory);
+        var logger = logging.Factory.CreateLogger(typeof(Program).FullName!);
         string? startupError = null;
         ManagerOwner? owner = null;
-        using var shutdownPipe = ShutdownPipe.TryStart(ShutdownPipe.GetName(Environment.ProcessId), RequestShutdown);
+        using var shutdownPipe = ShutdownPipe.TryStart(
+            ShutdownPipe.GetName(Environment.ProcessId),
+            RequestShutdown,
+            logging.Factory.CreateLogger<ShutdownPipe>()
+        );
         Environment.SetEnvironmentVariable(
             ShutdownPipeProcessIdVariable,
             shutdownPipe is null ? null : Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture)
@@ -77,24 +83,38 @@ internal static class Program
                     defaultCatalogPath,
                     legacyCatalogPaths,
                     RequestShutdown,
-                    elevatedStartup
+                    elevatedStartup,
+                    logging,
+#if DEBUG
+                    isolatedProfile: debugUi is not null
+#else
+                    isolatedProfile: false
+#endif
                 )
                 .GetAwaiter()
                 .GetResult();
         }
         catch (Exception exception)
         {
+            logger.LogError("Manager startup failed ({ErrorType}, {ErrorCode})", exception.GetType().Name, exception.HResult);
             startupError = exception.Message;
         }
 
         try
         {
-            var builder = AppBuilder.Configure(() =>
-                    new Workspace.DesktopApp(owner, ManagerSession.SettingsPath(directory), startupError, defaultCatalogPath
+            logger.LogDebug("Initializing the desktop UI");
+            var builder = AppBuilder.Configure(() => new Workspace.DesktopApp(
+                        owner,
+                        ManagerSession.SettingsPath(directory),
+                        startupError,
+                        defaultCatalogPath,
+                        logging
 #if DEBUG
-                        , showDebugWorkspace: debugUi is not null
+                        ,
+                        showDebugWorkspace: debugUi is not null
 #endif
-                    ))
+                    )
+                )
                 .UsePlatformDetect()
                 .With(new Win32PlatformOptions { OverlayPopups = true });
 #if DEBUG
@@ -105,9 +125,27 @@ internal static class Program
 #endif
             return builder.StartWithClassicDesktopLifetime(args);
         }
+        catch (Exception exception)
+        {
+            logger.LogCritical("Desktop failed ({ErrorType}, {ErrorCode})", exception.GetType().Name, exception.HResult);
+            throw;
+        }
         finally
         {
-            owner?.DisposeAfterDesktopExit();
+            try
+            {
+                owner?.DisposeAfterDesktopExit();
+                logger.LogInformation("Desktop stopped");
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(
+                    "Desktop shutdown failed ({ErrorType}, {ErrorCode})",
+                    exception.GetType().Name,
+                    exception.HResult
+                );
+                throw;
+            }
         }
     }
 
@@ -136,13 +174,27 @@ internal static class Program
         string defaultCatalogPath,
         IReadOnlyList<string> legacyCatalogPaths,
         Action shutdown,
-        bool elevatedStartup)
+        bool elevatedStartup,
+        DesktopLogging logging,
+        bool isolatedProfile)
     {
         var session = await ManagerSession.OpenAsync(
             directory,
-            new WindowsProcessRunner(Environment.ProcessPath),
+            new WindowsProcessRunner(Environment.ProcessPath, logging.Factory.CreateLogger<WindowsProcessRunner>()),
             defaultCatalogPath,
-            legacyCatalogPaths
+            legacyCatalogPaths,
+            logging.Factory,
+            settings =>
+            {
+                if (isolatedProfile && settings.DefinitionPath is not null)
+                {
+                    throw new InvalidOperationException(
+                        $"The debug profile must use its own {ProfileFileNames.Catalog} catalog."
+                    );
+                }
+
+                logging.Apply(settings.InternalLogging);
+            }
         );
         // The ordinary profile's MCP token can be read without administrator privileges.
         var settings = elevatedStartup ? session.Settings with { AutomationEnabled = false } : session.Settings;
@@ -151,10 +203,20 @@ internal static class Program
             : null;
         try
         {
+            var logger = logging.Factory.CreateLogger(typeof(Program).FullName!);
+            logger.LogDebug("Configuring local automation with enabled state {Enabled}", settings.AutomationEnabled);
             var automation = settings.AutomationEnabled
-                ? await AutomationHost.StartAsync(session.Catalog, settings, session.Runtime, shutdown, interactions)
+                ? await AutomationHost.StartAsync(
+                    session.Catalog,
+                    settings,
+                    session.Runtime,
+                    shutdown,
+                    interactions,
+                    logging.Factory
+                )
                 : null;
-            return new(session, automation, interactions);
+            logger.LogInformation("Desktop manager started");
+            return new(session, automation, interactions, logging.Factory);
         }
         catch
         {

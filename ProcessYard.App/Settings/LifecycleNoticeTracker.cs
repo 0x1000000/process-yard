@@ -1,10 +1,11 @@
+using ProcessYard.Core.Runtime;
 using ProcessYard.Core.Transitions;
 
-namespace ProcessYard.Core.Runtime;
+namespace ProcessYard.App.Settings;
 
-public sealed record LifecycleNotice(string TargetId, string Message);
+internal sealed record LifecycleNotice(string TargetId, string Message);
 
-public sealed class LifecycleNoticeTracker
+internal sealed class LifecycleNoticeTracker
 {
     private readonly Dictionary<string, RunSnapshot> _previous = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _announcedStarts = new(StringComparer.OrdinalIgnoreCase);

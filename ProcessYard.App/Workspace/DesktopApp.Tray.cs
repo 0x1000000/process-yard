@@ -8,10 +8,7 @@ namespace ProcessYard.App.Workspace;
 
 internal sealed partial class DesktopApp
 {
-    private static void PopulateTrayCatalog(
-        NativeMenu menu,
-        ManagerOwner owner,
-        IClassicDesktopStyleApplicationLifetime desktop)
+    private static void PopulateTrayCatalog(NativeMenu menu, ManagerOwner owner, IClassicDesktopStyleApplicationLifetime desktop)
     {
         const int catalogIndex = 1;
         var catalogItemCount = 0;
@@ -29,12 +26,13 @@ internal sealed partial class DesktopApp
         _ = WatchRuntimeAsync();
 
         void OnCatalogChanged() => Dispatcher.UIThread.Post(() =>
-        {
-            if (!token.IsCancellationRequested)
             {
-                RefreshCatalog();
+                if (!token.IsCancellationRequested)
+                {
+                    RefreshCatalog();
+                }
             }
-        });
+        );
 
         async Task WatchRuntimeAsync()
         {
@@ -116,20 +114,26 @@ internal sealed partial class DesktopApp
         {
             var id = app.Occurrence.Id;
             var submenu = new NativeMenu();
-            var start = Action("Start", async () =>
-            {
-                if (owner.Runtime.Get(id)?.CanStart == true)
+            var start = Action(
+                "Start",
+                async () =>
                 {
-                    await owner.Runtime.StartAsync(id);
+                    if (owner.Runtime.Get(id)?.CanStart == true)
+                    {
+                        await owner.Runtime.StartAsync(id);
+                    }
                 }
-            });
-            var stop = Action("Stop", async () =>
-            {
-                if (owner.Runtime.Get(id)?.CanStop == true)
+            );
+            var stop = Action(
+                "Stop",
+                async () =>
                 {
-                    await owner.Runtime.StopAsync(id);
+                    if (owner.Runtime.Get(id)?.CanStop == true)
+                    {
+                        await owner.Runtime.StopAsync(id);
+                    }
                 }
-            });
+            );
             appActions.Add((id, start, stop));
             submenu.Items.Add(start);
             submenu.Items.Add(stop);

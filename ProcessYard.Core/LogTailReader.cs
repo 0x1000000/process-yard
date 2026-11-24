@@ -3,9 +3,9 @@ using System.Text;
 
 namespace ProcessYard.Core;
 
-public sealed record LogTail(ImmutableArray<string> Lines, bool Truncated);
+internal sealed record LogTail(ImmutableArray<string> Lines, bool Truncated);
 
-public static class LogTailReader
+internal static class LogTailReader
 {
     public static async Task<LogTail> ReadAsync(
         string path,

@@ -18,7 +18,61 @@ public sealed class WindowsProcessRunnerTests
         var runner = new WindowsProcessRunner();
 
         Assert.Equal(17, await runner.PrepareAsync(step, (stream, line) => output.Enqueue((stream, line)), deadline.Token));
-        Assert.Equal((OutputStream.Stderr, "failed once"), Assert.Single(output));
+        Assert.Equal((OutputStream.Manager, "failed once"), Assert.Single(output, static line => line.Item2 == "failed once"));
+    }
+
+    [Fact]
+    public async Task PreparationSyntaxErrorProducesManagerOutput()
+    {
+        var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        var locator = new PowerShellLocator(static () => [], new WindowsProcessRunner().ProbePowerShellAsync, shell);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var output = new ConcurrentQueue<(OutputStream Stream, string Text)>();
+        var step = new Preparation("syntax", "Syntax failure", "if (");
+        var runner = new WindowsProcessRunner(null, locator);
+
+        Assert.Equal(1, await runner.PrepareAsync(step, (stream, text) => output.Enqueue((stream, text)), deadline.Token));
+        Assert.All(output, static line => Assert.Equal(OutputStream.Manager, line.Stream));
+        Assert.Contains(output, static line => line.Text.Contains("IfStatementMissingCondition", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task FallsBackAfterQualifiedPowerShellCannotBeCreated()
+    {
+        var unavailable = Path.Combine(AppContext.BaseDirectory, $"missing-{Guid.NewGuid():N}.exe");
+        var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        var checkedCandidates = new List<string>();
+        var locator = new PowerShellLocator(
+            () => [unavailable],
+            path =>
+            {
+                checkedCandidates.Add(path);
+                return Task.FromResult<(Version?, string?)>((path == unavailable ? new(7, 7) : new(5, 1), null));
+            },
+            shell
+        );
+        var runner = new WindowsProcessRunner(null, locator);
+        var output = new ConcurrentQueue<(OutputStream Stream, string Text)>();
+        var step = new Preparation("fallback", "Fallback", "Write-Output 'ran once'");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+
+        for (var run = 0; run < 2; run++)
+        {
+            Assert.Equal(0, await runner.PrepareAsync(step, (stream, text) => output.Enqueue((stream, text)), deadline.Token));
+            var failure = Assert.Single(output, static line => line.Stream == OutputStream.Manager);
+            Assert.StartsWith(
+                $"PowerShell '{unavailable}' failed in '{Environment.CurrentDirectory}' (Wait): Windows error 2:",
+                failure.Text,
+                StringComparison.Ordinal
+            );
+            Assert.Equal(
+                (OutputStream.Stdout, "ran once"),
+                Assert.Single(output, static line => line.Stream == OutputStream.Stdout)
+            );
+            output.Clear();
+        }
+
+        Assert.Equal([unavailable, shell], checkedCandidates);
     }
 
     [Theory]
@@ -37,19 +91,22 @@ public sealed class WindowsProcessRunnerTests
             [Console]::OpenStandardOutput().Write($bytes, 0, $bytes.Length)
             [Console]::OpenStandardError().Write($bytes, 0, $bytes.Length)
             """,
-            Environment: encoding is null ? null :
-                ImmutableDictionary<string, string>.Empty.Add(EnvironmentVariableNames.OutputEncoding, encoding)
+            Environment: encoding is null
+                ? null
+                : ImmutableDictionary<string, string>.Empty.Add(EnvironmentVariableNames.OutputEncoding, encoding)
         );
 
         var exitCode = await new WindowsProcessRunner().PrepareAsync(
-            step, (stream, line) => lines.Enqueue((stream, line)), deadline.Token
+            step,
+            (stream, line) => lines.Enqueue((stream, line)),
+            deadline.Token
         );
 
         Assert.Equal(0, exitCode);
         const string expected = "\u001b[32m\u221a Building...\u001b[0m";
         Assert.Equal(
-            [(OutputStream.Stdout, expected), (OutputStream.Stderr, expected)],
-            lines.OrderBy(static line => line.Stream).ToArray()
+            [(OutputStream.Stdout, expected), (OutputStream.Manager, expected)],
+            lines.Where(line => line.Text == expected).OrderBy(static line => line.Stream).ToArray()
         );
     }
 
@@ -81,7 +138,8 @@ public sealed class WindowsProcessRunnerTests
                 "example value",
                 await File.ReadAllTextAsync(Path.Combine(directory.FullName, "prepared.txt"), deadline.Token)
             );
-            Assert.Empty(lines);
+            Assert.All(lines, static line => Assert.Equal(OutputStream.Manager, line.Stream));
+            lines.Clear();
 
             var executable = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Console", "ProcessYard.TestConsole.exe");
             var launch = new Launch(
@@ -385,7 +443,10 @@ public sealed class WindowsProcessRunnerTests
                     System.Globalization.CultureInfo.InvariantCulture
                 );
                 detached = System.Diagnostics.Process.GetProcessById(pid);
-                Assert.Empty(runtime.ReadOutput("script", "detach")!.Entries);
+                Assert.All(
+                    runtime.ReadOutput("script", "detach")!.Entries,
+                    static line => Assert.Equal(OutputStream.Manager, line.Stream)
+                );
             }
 
             Assert.NotNull(detached);
@@ -433,7 +494,10 @@ public sealed class WindowsProcessRunnerTests
             var failedStep = Assert.Single(runtime.Describe("app")!.Steps!);
             Assert.Equal(ProcessState.Failed, failedStep.State);
             Assert.Null(failedStep.ExitCode);
-            Assert.False(failedStep.HasOutput);
+            Assert.True(failedStep.HasOutput);
+            var diagnostic = Assert.Single(runtime.ReadOutput("app", launch.Id)!.Entries);
+            Assert.Equal(OutputStream.Manager, diagnostic.Stream);
+            Assert.Equal(failed.Detail, diagnostic.Text);
 
             var executable = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Console", "ProcessYard.TestConsole.exe");
             await store.CommitAsync(document => CatalogEdits.SaveEntry(

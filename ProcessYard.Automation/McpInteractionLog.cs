@@ -1,4 +1,4 @@
-namespace ProcessYard.Core.Automation;
+namespace ProcessYard.Automation;
 
 public sealed record McpInteraction(
     DateTimeOffset Timestamp,

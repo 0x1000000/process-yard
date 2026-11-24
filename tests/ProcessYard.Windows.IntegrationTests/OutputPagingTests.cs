@@ -50,9 +50,17 @@ public sealed class OutputPagingTests
 
             using var start = await client.PostAsync("/api/v1/managed-apps/script/start", null);
             Assert.Equal(HttpStatusCode.OK, start.StatusCode);
+            var probeLines
+                = runtime.ReadOutput("script", "short")!.Entries.Count(static line => line.Stream == OutputStream.Manager);
             await CheckPageAsync("long/output?limit=3", [48, 49, 50], oldest: 41, newest: 50, truncated: true);
-            await CheckPageAsync("long/output?limit=3&after=42", [43, 44, 45], oldest: 41, newest: 50, truncated: true);
-            await CheckPageAsync("short/output?limit=3", [4, 5, 6], oldest: 1, newest: 6, truncated: false);
+            await CheckPageAsync(
+                $"long/output?limit=3&after={42 + probeLines}",
+                [43, 44, 45],
+                oldest: 41,
+                newest: 50,
+                truncated: true
+            );
+            await CheckPageAsync("short/output?limit=3", [4, 5, 6], oldest: 1 - probeLines, newest: 6, truncated: false);
             const string appPath = "/api/v1/managed-apps/script";
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             while (runtime.ReadLog("script")?.Status != "watching")
@@ -104,10 +112,13 @@ public sealed class OutputPagingTests
                 using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
                 var page = json.RootElement;
                 Assert.Equal(truncated, page.GetProperty("truncated").GetBoolean());
-                Assert.Equal(oldest, page.GetProperty("oldestSequence").GetInt64());
-                Assert.Equal(newest, page.GetProperty("newestSequence").GetInt64());
+                Assert.Equal(oldest + probeLines, page.GetProperty("oldestSequence").GetInt64());
+                Assert.Equal(newest + probeLines, page.GetProperty("newestSequence").GetInt64());
                 var entries = page.GetProperty("entries").EnumerateArray().ToArray();
-                Assert.Equal(sequences, entries.Select(static entry => entry.GetProperty("sequence").GetInt64()));
+                Assert.Equal(
+                    sequences.Select(sequence => sequence + probeLines),
+                    entries.Select(static entry => entry.GetProperty("sequence").GetInt64())
+                );
                 Assert.Equal(
                     sequences.Select(static sequence => $"line-{sequence}"),
                     entries.Select(static entry => entry.GetProperty("text").GetString())

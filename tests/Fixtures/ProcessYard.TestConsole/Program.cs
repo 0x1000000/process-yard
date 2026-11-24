@@ -13,6 +13,7 @@ switch (args)
                 Console.WriteLine("7.99.0-preview.1");
                 return 0;
             case "stable":
+                Console.Error.WriteLine("#< CLIXML");
                 Console.WriteLine("7.6.1");
                 return 0;
             default:

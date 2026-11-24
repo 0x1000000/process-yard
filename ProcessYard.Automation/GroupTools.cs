@@ -18,7 +18,8 @@ internal static class GroupTools
     private const string ItemIdParameter = "itemId";
     private const string ItemKindParameter = "itemKind";
 
-    private static readonly string ActionSchema = $$$"""{"type":"object","required":["{{{GroupIdParameter}}}"],"properties":{"{{{GroupIdParameter}}}":{"type":"string"},{{{AutomationToolSchemas.WaitProperty}}}},"additionalProperties":false}""";
+    private static readonly string ActionSchema
+        = $$$"""{"type":"object","required":["{{{GroupIdParameter}}}"],"properties":{"{{{GroupIdParameter}}}":{"type":"string"},{{{AutomationToolSchemas.WaitProperty}}}},"additionalProperties":false}""";
 
     internal static IReadOnlyList<Tool> CatalogToolsList { get; } =
     [

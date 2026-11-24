@@ -14,7 +14,8 @@ internal sealed class PlacementFields : StackPanel
     internal PlacementFields(Catalog catalog, Placement? placement, string? groupId = null)
     {
         placement ??= new();
-        this.Spacing = 6;
+        this.Spacing = EditFormSpacing.LabelSpacing;
+        this.Margin = EditFormSpacing.BeforeField;
         var excluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (groupId is not null)
         {
@@ -51,8 +52,13 @@ internal sealed class PlacementFields : StackPanel
         this._parallel.IsChecked = placement.AllowParallelStart;
         this._ignore.IsChecked = placement.DisregardGroupSteps;
         this._ignore.Content = groupId is null ? "Disregard group preparation" : "Disregard ancestor preparation";
-        this.Children.Add(new FieldLabel(this._parent, "Parent group",
-            "Choose a group to contain this item, or select Root to place it at the top level."));
+        this.Children.Add(
+            new FieldLabel(
+                this._parent,
+                "Parent group",
+                "Choose a group to contain this item, or select Root to place it at the top level."
+            )
+        );
         this.Children.Add(this._parent);
         this.Children.Add(FieldLabel.WithHelp(this._include, "Include this item when you start or stop its group."));
         this.Children.Add(FieldLabel.WithHelp(this._parallel, "Allow this item to start alongside other items in the group."));

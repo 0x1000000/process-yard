@@ -1,8 +1,9 @@
+using ProcessYard.App.Settings;
 using ProcessYard.Core.Runtime;
 using ProcessYard.Core.Transitions;
 using Xunit;
 
-namespace ProcessYard.Core.Tests;
+namespace ProcessYard.Windows.IntegrationTests;
 
 public sealed class LifecycleNoticeTests
 {

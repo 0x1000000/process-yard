@@ -7,6 +7,8 @@ namespace ProcessYard.App.Output;
 
 internal sealed class GroupCounterIndicators : WrapPanel
 {
+    private const string StoppedStyleClass = "stopped-counter";
+
     private GroupCounters? _previous;
 
     internal GroupCounterIndicators()
@@ -34,13 +36,13 @@ internal sealed class GroupCounterIndicators : WrapPanel
         var waiting = counts.WaitingAfterSuccess;
         var running = counts.Running - waiting;
         Add("Play", "running", running, running == 0 ? "secondary" : "running", counts.HasApplication);
-        Add("Stop", "stopped", counts.Stopped, "secondary", counts.HasApplication);
+        Add("Stop", "stopped", counts.Stopped, counts.Stopped == 0 ? "secondary" : StoppedStyleClass, counts.HasApplication);
         Add("Pause", "waiting after success", waiting, "waiting");
         Add("Check", "completed", counts.Completed, "running");
         Add("Refresh", "pending or in progress", counts.Scheduled + counts.Preparing + counts.Stopping, "transition");
         Add("Failure", "failed", counts.Failed, "failed");
         Add("Cancel", "cancelled", counts.Cancelled, "secondary");
-        Add("Code", "not run yet", counts.NotRun, "secondary");
+        Add("NotRun", "not run yet", counts.NotRun, "secondary");
 
         void Add(string icon, string state, int count, string style, bool showZero = false)
         {

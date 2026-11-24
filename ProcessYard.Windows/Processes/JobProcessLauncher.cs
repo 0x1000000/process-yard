@@ -113,7 +113,7 @@ internal static partial class JobProcessLauncher
                         out var info
                     ))
                 {
-                    throw LastError();
+                    throw new ProcessCreationException(Marshal.GetLastPInvokeError());
                 }
 
                 using var processHandle = new SafeProcessHandle(info.Process, ownsHandle: true);

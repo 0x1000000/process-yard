@@ -11,7 +11,7 @@ namespace ProcessYard.App.Editors;
 
 internal sealed class PreparationFields : StackPanel
 {
-    private readonly StackPanel _steps = new() { Spacing = 8 };
+    private readonly StackPanel _steps = new() { Spacing = EditFormSpacing.SectionSpacing };
     private readonly TextBlock _stepCount = new();
     private readonly List<StepFields> _items = [];
     private readonly string? _defaultDirectory;
@@ -19,7 +19,7 @@ internal sealed class PreparationFields : StackPanel
     internal PreparationFields(ImmutableArray<Preparation> initial, string? defaultDirectory = null)
     {
         this._defaultDirectory = defaultDirectory;
-        this.Spacing = 8;
+        this.Spacing = EditFormSpacing.SectionSpacing;
         this.Children.Add(this._stepCount);
         this.Children.Add(this._steps);
 
@@ -41,8 +41,7 @@ internal sealed class PreparationFields : StackPanel
 
     private void Add(int index)
     {
-        var item = new StepFields(new(Guid.NewGuid().ToString("N"), "", "",
-            WorkingDirectory: this._defaultDirectory));
+        var item = new StepFields(new(Guid.NewGuid().ToString("N"), "", "", WorkingDirectory: this._defaultDirectory));
         this._items.Insert(index, item);
         this.Rebuild();
         item.FocusName();
@@ -58,12 +57,18 @@ internal sealed class PreparationFields : StackPanel
             var item = this._items[position];
             this._steps.Children.Add(this.CreateAddButton(position));
             var step = $"preparation step {position + 1}";
-            var up = CreateCommand("ChevronDown", $"Move {step} up",
+            var up = CreateCommand(
+                "ChevronDown",
+                $"Move {step} up",
                 position > 0 ? $"Move {step} earlier." : "This is already the first step.",
-                rotation: new RotateTransform(180));
+                rotation: new RotateTransform(180)
+            );
             up.IsEnabled = position > 0;
-            var down = CreateCommand("ChevronDown", $"Move {step} down",
-                position + 1 < this._items.Count ? $"Move {step} later." : "This is already the last step.");
+            var down = CreateCommand(
+                "ChevronDown",
+                $"Move {step} down",
+                position + 1 < this._items.Count ? $"Move {step} later." : "This is already the last step."
+            );
             down.IsEnabled = position + 1 < this._items.Count;
             var duplicate = CreateCommand("Copy", $"Duplicate {step}", $"Insert a copy after {step}.");
             var remove = CreateCommand("Trash", $"Remove {step}", $"Remove {step} from this definition when you save.");
@@ -97,11 +102,8 @@ internal sealed class PreparationFields : StackPanel
     {
         var button = new Button { Classes = { "command" }, HorizontalAlignment = HorizontalAlignment.Left };
         InterfaceIcon.SetButtonLabel(button, "Add", "Add");
-        var label = this._items.Count == 0
-            ? "Add preparation step"
-            : index == this._items.Count
-                ? "Add preparation step at the end"
-                : $"Add before preparation step {index + 1}";
+        var label = this._items.Count == 0 ? "Add preparation step" :
+            index == this._items.Count ? "Add preparation step at the end" : $"Add before preparation step {index + 1}";
         AutomationProperties.SetName(button, label);
         DesktopApp.SetCommandHint(button, label + ".");
         button.Click += (_, _) => this.Add(index);
@@ -129,12 +131,18 @@ internal sealed class PreparationFields : StackPanel
     {
         private const double StepIdWidth = 280;
         private const double MultilineFieldMinHeight = 72;
+        private const double MetadataColumnGap = 24;
 
         private static readonly FontFamily ScriptFont = new("Consolas, Courier New, monospace");
 
         private readonly Preparation _original;
-        private readonly StackPanel _body = new() { Spacing = 4 };
-        private readonly TextBlock _header = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+        private readonly StackPanel _body = new() { Spacing = EditFormSpacing.LabelSpacing };
+
+        private readonly TextBlock _header = new()
+        {
+            FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis
+        };
+
         private readonly Expander _expander;
         private readonly TextBox _name;
         private readonly TextBox _id;
@@ -151,55 +159,80 @@ internal sealed class PreparationFields : StackPanel
         internal StepFields(Preparation step)
         {
             this._original = step;
-            this.Spacing = 4;
+            this.Spacing = EditFormSpacing.LabelSpacing;
+            this._enabled = new() { Content = "Enabled", IsChecked = step.Enabled };
+            this._body.Children.Add(FieldLabel.WithHelp(this._enabled, "Include this step when preparation runs."));
             this._name = this.Field("Step name", step.Name, "The name shown for this preparation step.", required: true);
             this._id = new TextBox { Text = step.Id, Width = StepIdWidth };
-            this._body.Children.Add(new WrapPanel
-            {
-                Children =
-                {
-                    new FieldLabel(this._id, "Step ID", "An ID unique among the steps in this definition.", required: true)
-                    {
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Margin = new Thickness(0, 0, 8, 0)
-                    },
-                    this._id
-                }
-            });
             this._id.TextChanged += (_, _) => this.Changed?.Invoke();
-            this._enabled = new() { Content = "Enabled", IsChecked = step.Enabled, VerticalAlignment = VerticalAlignment.Center };
-            this._mode = new() { ItemsSource = Enum.GetValues<PreparationMode>(), SelectedItem = step.Mode };
-            this._mode.AddHandler(RequestBringIntoViewEvent, (_, args) =>
+            this._mode = new()
             {
-                // The popup can bring its own items into view without scrolling the editor.
-                if (this._mode.IsDropDownOpen)
+                ItemsSource = Enum.GetValues<PreparationMode>(),
+                SelectedItem = step.Mode,
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            this._mode.AddHandler(
+                RequestBringIntoViewEvent,
+                (_, args) =>
                 {
-                    args.Handled = true;
-                }
-            });
-            this._body.Children.Add(new WrapPanel
-            {
-                Children =
-                {
-                    new StackPanel
+                    // The popup can bring its own items into view without scrolling the editor.
+                    if (this._mode.IsDropDownOpen)
                     {
-                        Orientation = Orientation.Horizontal,
-                        Spacing = 8,
-                        Margin = new Thickness(0, 0, 8, 0),
-                        Children =
-                        {
-                            new FieldLabel(this._mode, "Execution mode", "Controls when the PowerShell script runs."),
-                            this._mode
-                        }
-                    },
-                    FieldLabel.WithHelp(this._enabled, "Include this step when preparation runs.")
+                        args.Handled = true;
+                    }
                 }
-            });
-            this._script = this.Field("PowerShell script", step.Script, "The PowerShell commands to run for this step.",
-                required: true, multiline: true);
+            );
+            this._body.Children.Add(
+                new WrapPanel
+                {
+                    Margin = EditFormSpacing.BeforeField,
+                    Children =
+                    {
+                        new StackPanel
+                        {
+                            Spacing = EditFormSpacing.LabelSpacing,
+                            Margin = new Thickness(0, 0, MetadataColumnGap, EditFormSpacing.LabelSpacing),
+                            Children =
+                            {
+                                new FieldLabel(
+                                    this._id,
+                                    "Step ID",
+                                    "An ID unique among the steps in this definition.",
+                                    required: true
+                                ),
+                                this._id
+                            }
+                        },
+                        new StackPanel
+                        {
+                            Spacing = EditFormSpacing.LabelSpacing,
+                            Children =
+                            {
+                                new FieldLabel(
+                                    this._mode,
+                                    "Execution mode",
+                                    "Controls when the PowerShell script runs."
+                                ),
+                                this._mode
+                            }
+                        }
+                    }
+                }
+            );
+            this._script = this.Field(
+                "PowerShell script",
+                step.Script,
+                "The PowerShell commands to run for this step.",
+                required: true,
+                multiline: true
+            );
             this._script.FontFamily = ScriptFont;
-            this._directory = this.Field("Working directory", step.WorkingDirectory, "The directory the script starts in.",
-                required: false);
+            this._directory = this.Field(
+                "Working directory",
+                step.WorkingDirectory,
+                "The directory the script starts in.",
+                required: false
+            );
             this._body.Children.Add(PathPicker.Browse(this._directory, "Browse for working directory", folder: true));
             this._environment = this.Field(
                 "Environment overrides",
@@ -305,8 +338,11 @@ internal sealed class PreparationFields : StackPanel
 
         private TextBox Field(string label, string? value, string hint, bool required, bool multiline = false)
         {
-            var field = new TextBox { Text = value, AcceptsReturn = multiline, MinHeight = multiline ? MultilineFieldMinHeight : 0 };
-            this._body.Children.Add(new FieldLabel(field, label, hint, required));
+            var field = new TextBox
+            {
+                Text = value, AcceptsReturn = multiline, MinHeight = multiline ? MultilineFieldMinHeight : 0
+            };
+            this._body.Children.Add(new FieldLabel(field, label, hint, required) { Margin = EditFormSpacing.BeforeField });
             this._body.Children.Add(field);
             return field;
         }
