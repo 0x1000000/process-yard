@@ -35,7 +35,7 @@ internal sealed class GroupCounterIndicators : WrapPanel
         this.Children.Clear();
         var waiting = counts.WaitingAfterSuccess;
         var running = counts.Running - waiting;
-        Add("Play", "running", running, running == 0 ? "secondary" : "running", counts.HasApplication);
+        Add("StatusDot", "running", running, running == 0 ? "secondary" : "running", counts.HasApplication);
         Add("Stop", "stopped", counts.Stopped, counts.Stopped == 0 ? "secondary" : StoppedStyleClass, counts.HasApplication);
         Add("Pause", "waiting after success", waiting, "waiting");
         Add("Check", "completed", counts.Completed, "running");

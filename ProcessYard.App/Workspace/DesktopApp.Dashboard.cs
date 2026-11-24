@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Documents;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
@@ -30,6 +31,7 @@ internal sealed partial class DesktopApp
     {
         const double minimumWorkspaceWidth = 944;
         const double splitterWidth = 5;
+        const int elapsedRefreshIntervalSeconds = 1;
         var catalog = store?.Current;
         var dashboard = new Grid { ColumnDefinitions = new("294,Auto,*") };
         var navigation = new StackPanel { Spacing = 1 };
@@ -69,7 +71,12 @@ internal sealed partial class DesktopApp
         var title = new TextBlock { Text = "Applications", Classes = { "section-title" }, Margin = new Thickness(16, 18, 12, 8) };
         DockPanel.SetDock(title, Dock.Top);
         sidebar.Children.Add(title);
-        sidebar.Children.Add(new ScrollViewer { Content = navigation });
+        sidebar.Children.Add(new ScrollViewer
+        {
+            Name = "CatalogTreeScroll",
+            Content = navigation,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
+        });
         dashboard.Children.Add(new Border { Name = "ApplicationCatalog", Classes = { "catalog" }, Child = sidebar });
         var splitter = new GridSplitter
         {
@@ -107,7 +114,7 @@ internal sealed partial class DesktopApp
         const string reloadGroupFileHint = "Stop this group's apps and load the latest definitions from disk.";
         const string deleteGroupLabel = "Delete group";
         var rootHeader = CatalogChoice(
-            new CatalogRowSummary(InterfaceIcon.Label("Element4", rootName), rootSummary),
+            CatalogRowLabel(InterfaceIcon.Create("Element4"), rootName, rootSummary),
             () => ShowGroup(null),
             rootName
         );
@@ -115,13 +122,20 @@ internal sealed partial class DesktopApp
             ? null
             : new CatalogDragDrop(
                 store,
-                (group, source, destination, position) => ChangeCatalogAsync(() => store.CommitAsync(
-                        source,
-                        document => CatalogEdits.MoveRelative(document, group, source, destination, position)
-                    )
+                (group, source, destination, position) => ChangeCatalogAsync(() =>
+                    group && store.CanReorderGroupFile(source, destination, position)
+                        ? store.ReorderGroupFileAsync(source, destination, position)
+                        : store.CommitAsync(
+                            source,
+                            document => CatalogEdits.MoveRelative(document, group, source, destination, position)
+                        )
                 )
             );
-        var rootRow = CatalogRow(rootKey, rootHeader, 0, name: rootName, menu: store is null ? null : GroupMenu(null));
+        var refreshFolderActions = new List<Action>();
+        var rootRow = CatalogRow(
+            rootKey, rootHeader, 0, name: rootName, menu: store is null ? null : GroupMenu(null),
+            lifecycleActions: catalog is null || applications is null ? null : FolderActions(null, rootName)
+        );
         dragDrop?.Target(rootRow, null, group: true);
         navigation.Children.Add(rootRow);
         if (startupError is { } error)
@@ -153,13 +167,29 @@ internal sealed partial class DesktopApp
 
         var icons = new Dictionary<string, Avalonia.Media.Imaging.WriteableBitmap?>(StringComparer.OrdinalIgnoreCase);
         var counterLabels = new Dictionary<string, GroupCounterIndicators>(StringComparer.OrdinalIgnoreCase);
-        var rowUpdates = new Dictionary<string, Action<RunSnapshot?>>(StringComparer.OrdinalIgnoreCase);
+        var rowUpdates = new Dictionary<string, (bool RunApplication, Action<RunSnapshot?> Update)>(
+            StringComparer.OrdinalIgnoreCase
+        );
+        var liveStatuses = new Dictionary<string, RunSnapshot>(StringComparer.OrdinalIgnoreCase);
         AddChildren(navigation, null);
-        if (owner?.Runtime is not null && (counterLabels.Count > 0 || rowUpdates.Count > 0))
+        if (owner?.Runtime is not null)
         {
             CancellationTokenSource? observation = null;
+            var elapsedRefresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(elapsedRefreshIntervalSeconds) };
+            elapsedRefresh.Tick += (_, _) =>
+            {
+                foreach (var (id, snapshot) in liveStatuses)
+                {
+                    rowUpdates[id].Update(snapshot);
+                    if (visibleStatuses.TryGetValue(id, out var updateStatus))
+                    {
+                        updateStatus(snapshot);
+                    }
+                }
+            };
             dashboard.AttachedToVisualTree += async (_, _) =>
             {
+                elapsedRefresh.Start();
                 using var subscription = new CancellationTokenSource();
                 observation = subscription;
                 var token = subscription.Token;
@@ -183,15 +213,27 @@ internal sealed partial class DesktopApp
                     }
                 }
             };
-            dashboard.DetachedFromVisualTree += (_, _) => observation?.Cancel();
+            dashboard.DetachedFromVisualTree += (_, _) =>
+            {
+                elapsedRefresh.Stop();
+                observation?.Cancel();
+            };
 
             void RefreshCounters()
             {
                 var states = new List<RunSnapshot>(entries.Length);
-                foreach (var (id, update) in rowUpdates)
+                foreach (var (id, (runApplication, update)) in rowUpdates)
                 {
                     var state = applications.ReadRuntime(id);
                     update(state);
+                    if (state is not null && RuntimeStatusLabels.HasLiveElapsedTime(state, runApplication))
+                    {
+                        liveStatuses[id] = state;
+                    }
+                    else
+                    {
+                        liveStatuses.Remove(id);
+                    }
                     if (activeCardUpdates.TryGetValue(id, out var updateCard))
                     {
                         updateCard(state);
@@ -220,6 +262,11 @@ internal sealed partial class DesktopApp
                     {
                         counter.Update(counts);
                     }
+                }
+
+                foreach (var refresh in refreshFolderActions)
+                {
+                    refresh();
                 }
             }
         }
@@ -276,28 +323,33 @@ internal sealed partial class DesktopApp
             foreach (var (entry, target) in Entries(groupId))
             {
                 var name = target.Name ?? CatalogIds.Local(target.Id);
-                var status = new TextBlock { Classes = { "secondary" }, TextTrimming = TextTrimming.CharacterEllipsis };
+                var status = new TextBlock { Classes = { "secondary" }, VerticalAlignment = VerticalAlignment.Center };
                 var statusGlyph = InterfaceIcon.Create("Stop");
                 statusGlyph.Classes.Add("tree-status-icon");
-                var statusLine = new DockPanel { Background = Brushes.Transparent, Children = { statusGlyph, status } };
-                var label = new StackPanel
+                var statusLine = new StackPanel
                 {
-                    Spacing = 2,
-                    Children = { new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis }, statusLine }
+                    Orientation = Orientation.Horizontal,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Background = Brushes.Transparent,
+                    Children = { statusGlyph, status }
                 };
-                var content = new DockPanel();
-                var icon = AppIcon(entry, target);
-                icon.Margin = new Thickness(0, 0, 8, 0);
-                icon.VerticalAlignment = VerticalAlignment.Center;
-                content.Children.Add(icon);
-                content.Children.Add(label);
-                var choice = CatalogChoice(content, () => ShowDetails(entry, target), name);
+                var choice = CatalogChoice(
+                    CatalogRowLabel(AppIcon(entry, target), name, statusLine), () => ShowDetails(entry, target), name
+                );
                 var updateGlyph = StatusGlyphUpdater(statusGlyph, status);
+                var lifecycle = owner?.Runtime is { } runtime
+                    ? LifecycleActions(
+                        name, target.RunApplication ? "Start" : "Run",
+                        () => EntryActions(runtime.Get(entry.Id)),
+                        () => runtime.StartAsync(entry.Id), () => runtime.StopAsync(entry.Id), () => runtime.RestartAsync(entry.Id)
+                    )
+                    : default;
                 rowUpdates.Add(
                     entry.Id,
-                    snapshot =>
+                    (target.RunApplication, snapshot =>
                     {
-                        updateGlyph(ShowStatus(status, snapshot, target.RunApplication));
+                        updateGlyph(ShowStatus(status, snapshot, target.RunApplication, owner?.Runtime));
+                        lifecycle.Update?.Invoke(EntryActions(snapshot));
                         var state = RuntimeStatusLabels.GetLabel(snapshot?.State ?? ProcessState.Stopped);
                         var description = target.RunApplication && state != status.Text
                             ? $"{name}, {state}, {status.Text}"
@@ -311,9 +363,9 @@ internal sealed partial class DesktopApp
                             = $"Current runtime status for {name}. {StatusHint(status, snapshot, target.RunApplication)}";
                         DesktopApp.SetCommandHint(statusLine, statusHint);
                         DesktopApp.SetCommandHint(choice, $"Show details for {name}. {statusHint}");
-                    }
+                    })
                 );
-                rowUpdates[entry.Id](applications!.ReadRuntime(entry.Id));
+                rowUpdates[entry.Id].Update(applications!.ReadRuntime(entry.Id));
                 parent.Children.Add(
                     CatalogRow(
                         ManagedApplications.SelectionKey(entry),
@@ -321,13 +373,19 @@ internal sealed partial class DesktopApp
                         depth,
                         entry.Id,
                         name,
-                        EntryMenu(entry, target, true)
+                        EntryMenu(entry, target, true),
+                        lifecycleActions: lifecycle.Panel
                     )
                 );
             }
 
             foreach (var group in Groups(groupId))
             {
+                if (groupId is null)
+                {
+                    parent.Children.Add(new Border { Classes = { "tree-group-divider" }, IsHitTestVisible = false });
+                }
+
                 var key = ManagedApplications.SelectionKey(group);
                 var title = GroupTitle(group);
                 var children = new StackPanel { Spacing = 1, IsVisible = expandedGroups?.Contains(key) == true };
@@ -335,7 +393,7 @@ internal sealed partial class DesktopApp
                 var counters = new GroupCounterIndicators();
                 counterLabels.Add(group.Id, counters);
                 var choice = CatalogChoice(
-                    new CatalogRowSummary(InterfaceIcon.Label(GroupIcon(group), title), counters),
+                    CatalogRowLabel(InterfaceIcon.Create(GroupIcon(group)), title, counters),
                     () =>
                     {
                         if (Equals(selection?.Key, key))
@@ -372,7 +430,8 @@ internal sealed partial class DesktopApp
                         group.Name,
                         GroupMenu(group),
                         disclosure,
-                        true
+                        true,
+                        FolderActions(group.Id, group.Name)
                     )
                 );
                 parent.Children.Add(children);
@@ -396,13 +455,14 @@ internal sealed partial class DesktopApp
             string? name = null,
             ContextMenu? menu = null,
             Button? disclosure = null,
-            bool group = false)
+            bool group = false,
+            Control? lifecycleActions = null)
         {
             const double disclosureWidth = 26;
             const double indentWidth = 16;
             var content = new Grid
             {
-                ColumnDefinitions = new("26,*,Auto,Auto"), Margin = new Thickness(4 + depth * indentWidth, 0, 4, 0)
+                ColumnDefinitions = new("26,*,Auto,Auto,Auto"), Margin = new Thickness(4 + depth * indentWidth, 0, 4, 0)
             };
             if (disclosure is not null)
             {
@@ -412,17 +472,23 @@ internal sealed partial class DesktopApp
 
             Grid.SetColumn(choice, 1);
             content.Children.Add(choice);
+            if (lifecycleActions is not null)
+            {
+                Grid.SetColumn(lifecycleActions, 2);
+                content.Children.Add(lifecycleActions);
+            }
+
             if (menu is not null)
             {
                 var actions = MenuButton($"More actions for {name}", menu, "tree-action");
-                Grid.SetColumn(actions, 2);
+                Grid.SetColumn(actions, 3);
                 content.Children.Add(actions);
             }
 
             if (dragDrop is not null && id is not null)
             {
                 var grip = dragDrop.Handle(id, group, name ?? id);
-                Grid.SetColumn(grip, 3);
+                Grid.SetColumn(grip, 4);
                 content.Children.Add(grip);
             }
 
@@ -441,6 +507,102 @@ internal sealed partial class DesktopApp
 
             choices.Add(key, row);
             return row;
+        }
+
+        Control? FolderActions(string? id, string name)
+        {
+            if (owner?.Runtime is not { } runtime)
+            {
+                return null;
+            }
+
+            var actions = LifecycleActions(
+                name, "Start", ReadAvailability,
+                () => runtime.StartFolderAsync(id), () => runtime.StopFolderAsync(id), () => runtime.RestartActiveAsync(id)
+            );
+            refreshFolderActions.Add(() => actions.Update(ReadAvailability()));
+            return actions.Panel;
+
+            (int Start, int Stop, int Restart) ReadAvailability() => runtime.GetFolderActionAvailability(id);
+        }
+
+        static (int Start, int Stop, int Restart) EntryActions(RunSnapshot? snapshot)
+            => snapshot is null ? default : (
+                snapshot.CanStart ? 1 : 0, snapshot.CanStop ? 1 : 0, snapshot.CanStop && snapshot.CanRestart ? 1 : 0
+            );
+
+        static (StackPanel Panel, Action<(int Start, int Stop, int Restart)> Update) LifecycleActions(
+            string name,
+            string startLabel,
+            Func<(int Start, int Stop, int Restart)> readAvailability,
+            Func<Task> start,
+            Func<Task> stop,
+            Func<Task> restart)
+        {
+            const double iconSize = 16;
+            const double buttonPadding = 5;
+            const double buttonSpacing = 4;
+            const string startBrush = "YardPositive";
+            const string stopBrush = "YardDanger";
+            const string restartBrush = "YardAccent";
+            var startAction = ActionButton(startLabel, "Play", startBrush, start, static availability => availability.Start);
+            var stopAction = ActionButton("Stop", "Stop", stopBrush, stop, static availability => availability.Stop);
+            var restartAction = ActionButton("Restart", "Refresh", restartBrush, restart, static availability => availability.Restart);
+            var panel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = buttonSpacing,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children = { startAction.Button, restartAction.Button, stopAction.Button }
+            };
+            return (panel, Update);
+
+            void Update((int Start, int Stop, int Restart) availability)
+            {
+                startAction.Update(availability.Start);
+                stopAction.Update(availability.Stop);
+                restartAction.Update(availability.Restart);
+            }
+
+            (Button Button, Action<int> Update) ActionButton(
+                string label, string icon, string brush, Func<Task> execute,
+                Func<(int Start, int Stop, int Restart), int> countTargets)
+            {
+                var actionName = $"{label} {name}";
+                var button = Command(actionName, () => countTargets(readAvailability()) > 0 ? execute() : Task.CompletedTask);
+                button.Padding = new Thickness(buttonPadding);
+                var glyph = InterfaceIcon.Create(icon);
+                glyph.Bind(ContentControl.ForegroundProperty, new DynamicResourceExtension(brush));
+                var countLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Classes = { "secondary" } };
+                button.Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = buttonSpacing,
+                    Children = { new Viewbox { Width = iconSize, Height = iconSize, Child = glyph }, countLabel }
+                };
+                button.IsVisible = false;
+                Avalonia.Automation.AutomationProperties.SetName(button, actionName);
+                return (button, UpdateCount);
+
+                void UpdateCount(int count)
+                {
+                    button.IsVisible = count > 0;
+                    var number = count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    if (countLabel.Text != number)
+                    {
+                        countLabel.Text = number;
+                        Avalonia.Automation.AutomationProperties.SetName(button, $"{actionName} ({number})");
+                    }
+                }
+            }
+        }
+
+        static DockPanel CatalogRowLabel(Control icon, string name, Control status)
+        {
+            const double iconSpacing = 8;
+            icon.Margin = new Thickness(0, 0, iconSpacing, 0);
+            icon.VerticalAlignment = VerticalAlignment.Center;
+            return new DockPanel { Children = { icon, new CatalogRowSummary(new TextBlock { Text = name }, status) } };
         }
 
         static Button CatalogChoice(Control label, Action choose, string name)
@@ -577,7 +739,7 @@ internal sealed partial class DesktopApp
 
                 void UpdateStatus(RunSnapshot? snapshot)
                 {
-                    var glyph = ShowStatus(status, snapshot, target.RunApplication);
+                    var glyph = ShowStatus(status, snapshot, target.RunApplication, owner?.Runtime);
                     if (updateGlyph is not null)
                     {
                         updateGlyph(glyph);
@@ -1612,15 +1774,15 @@ internal sealed partial class DesktopApp
         return snapshot?.StatusHint ?? label.Text ?? "Stopped";
     }
 
-    private static string ShowStatus(TextBlock label, RunSnapshot? snapshot, bool runApplication)
+    private static string ShowStatus(TextBlock label, RunSnapshot? snapshot, bool runApplication, RuntimeManager? runtime)
     {
         var state = snapshot?.State ?? ProcessState.Stopped;
-        label.Text = snapshot?.Activity ?? RuntimeStatusLabels.GetLabel(state);
+        var text = snapshot?.Activity ?? RuntimeStatusLabels.GetLabel(state);
 #pragma warning disable CS8524 // Runtime snapshots contain only defined process states.
         var (style, glyph) = state switch
         {
             ProcessState.Stopped => ("stopped", "Stop"),
-            ProcessState.Running => ("running", "Play"),
+            ProcessState.Running => ("running", "StatusDot"),
             ProcessState.Completed => ("running", "Check"),
             ProcessState.WaitingAfterSuccess => ("waiting", "Pause"),
             ProcessState.Preparing or ProcessState.AwaitingStartupKeyword or ProcessState.Processing or ProcessState.Stopping => (
@@ -1636,11 +1798,14 @@ internal sealed partial class DesktopApp
                 ScriptRunResult.Failed => ("failed", "Failure"),
                 ScriptRunResult.Cancelled => ("secondary", "Cancel")
             };
-            label.Text = (scriptStatus == ScriptRunResult.Failed ? snapshot?.Activity : null) ??
+            text = (scriptStatus == ScriptRunResult.Failed ? snapshot?.Activity : null) ??
                          RuntimeStatusLabels.GetLabel(scriptStatus);
             (style, glyph) = (scriptStyle, scriptGlyph);
         }
 #pragma warning restore CS8524
+        label.Text = RuntimeStatusLabels.ElapsedText(runtime, snapshot, runApplication) is { } elapsed
+            ? $"{text} · {elapsed}"
+            : text;
         label.Classes.Set("running", style == "running");
         label.Classes.Set("waiting", style == "waiting");
         label.Classes.Set("transition", style == "transition");

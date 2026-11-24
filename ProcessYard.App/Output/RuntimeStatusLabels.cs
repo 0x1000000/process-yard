@@ -5,6 +5,38 @@ namespace ProcessYard.App.Output;
 
 internal static class RuntimeStatusLabels
 {
+    internal static bool HasLiveElapsedTime(RunSnapshot snapshot, bool runApplication)
+        => runApplication
+            ? snapshot.IsScheduled || snapshot.State == ProcessState.Preparing
+            : !snapshot.IsScheduled && !snapshot.CanStart && snapshot.StartedAt.HasValue && !snapshot.FinishedAt.HasValue;
+
+    internal static string? ElapsedText(RuntimeManager? runtime, RunSnapshot? snapshot, bool runApplication)
+    {
+        if (snapshot is null)
+        {
+            return null;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        if (runApplication)
+        {
+            return HasLiveElapsedTime(snapshot, true) && runtime?.GetPreparationElapsed(snapshot.Id, now) is { } total
+                ? RunElapsedTime.Format(total)
+                : null;
+        }
+
+        if (snapshot.IsScheduled || snapshot.Activity == RunSnapshot.GroupPreparationFailedActivity ||
+            snapshot.StartedAt is not { } started)
+        {
+            return null;
+        }
+
+        var result = RunSnapshot.GetScriptStatus(snapshot);
+        DateTimeOffset? end = HasLiveElapsedTime(snapshot, false) ? now :
+            result is ScriptRunResult.Succeeded or ScriptRunResult.Failed ? snapshot.FinishedAt : null;
+        return end is { } finished ? RunElapsedTime.Format(RunElapsedTime.Between(started, finished)) : null;
+    }
+
 #pragma warning disable CS8524 // Runtime snapshots contain only defined process states.
     internal static string GetLabel(ProcessState state) => state switch
     {

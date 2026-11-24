@@ -20,7 +20,11 @@ public sealed record Group(
     string Name,
     Placement? GroupBehavior,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    ImmutableArray<Preparation> PreparationSteps);
+    ImmutableArray<Preparation> PreparationSteps)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Description { get; init; }
+}
 
 public sealed record Entry(
     string Id,

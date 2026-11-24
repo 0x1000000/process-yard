@@ -626,4 +626,70 @@ public sealed class RuntimeManagerTests
             directory.Delete(recursive: true);
         }
     }
+
+    [Theory]
+    [InlineData(0, null, false)]
+    [InlineData(9, "Preparation step 'Step' exited with code 9.", false)]
+    [InlineData(null, "Preparation step 'Step' failed: Runner failed.", false)]
+    [InlineData(null, null, true)]
+    public async Task ExecutedStepsRecordElapsedTime(int? exitCode, string? diagnostic, bool cancel)
+    {
+        var directory = Directory.CreateTempSubdirectory("ProcessYardStepTime");
+        try
+        {
+            var store = await CatalogStore.OpenAsync(Path.Combine(directory.FullName, "catalog.json"));
+            var script = new Entry(
+                "script", "Script", null, null,
+                [new("step", "Step", "exit 0"), new("disabled", "Disabled", "exit 9", Enabled: false)],
+                RunApplication: false
+            );
+            await store.CommitAsync(_ => new([], [script]));
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var runner = new PreparationRunner(async token =>
+            {
+                entered.SetResult();
+                if (cancel)
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                }
+
+                return exitCode ?? throw new InvalidOperationException("Runner failed.");
+            });
+            await using var runtime = new RuntimeManager(store, runner, new());
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var start = runtime.StartAsync(script.Id);
+            await entered.Task.WaitAsync(deadline.Token);
+            if (cancel)
+            {
+                await runtime.StopAsync(script.Id).WaitAsync(deadline.Token);
+            }
+
+            await start.WaitAsync(deadline.Token);
+            var steps = runtime.Describe(script.Id)!.Steps!;
+            var step = Assert.Single(steps, static item => item.Id == "step");
+            var elapsed = Assert.IsType<DateTimeOffset>(step.FinishedAt) - Assert.IsType<DateTimeOffset>(step.StartedAt);
+            var elapsedLine = $"Elapsed time: {elapsed.Minutes}:{elapsed.Seconds:00}";
+            string[] expected = diagnostic is null ? [elapsedLine] : [diagnostic, elapsedLine];
+            var entries = runtime.ReadOutput(script.Id, step.Id)!.Entries;
+            Assert.Equal(expected, entries.Select(static entry => entry.Text));
+            Assert.All(entries, static entry => Assert.Equal(OutputStream.Manager, entry.Stream));
+            var skipped = Assert.Single(steps, static item => item.Id == "disabled");
+            Assert.Null(skipped.StartedAt);
+            Assert.False(skipped.HasOutput);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private sealed class PreparationRunner(Func<CancellationToken, Task<int?>> prepare) : IProcessRunner
+    {
+        public Task<int?> PrepareAsync(Preparation step, Action<OutputStream, string> output, CancellationToken cancellationToken)
+            => prepare(cancellationToken);
+
+        public Task<int> LaunchAsync(
+            Launch launch, Action started, Action<OutputStream, string> output, CancellationToken cancellationToken)
+            => throw new InvalidOperationException("A script-only entry cannot launch an application.");
+    }
 }

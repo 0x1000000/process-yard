@@ -87,7 +87,7 @@ internal sealed class PowerShellLocator(
         {
             if (failure is not null)
             {
-                logger?.LogWarning("PowerShell candidate failed its version probe");
+                logger?.LogWarning("PowerShell version probe failed for '{PowerShellPath}': {Failure}", path, failure);
                 failures.Add($"PowerShell version probe failed for '{path}': {failure}");
             }
         }

@@ -199,12 +199,35 @@
         </Style>
         <Style Selector="Border.tree-row">
             <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Padding" Value="0,4" />
+        </Style>
+        <Style Selector="Border.tree-group-divider">
+            <Setter Property="Background" Value="{DynamicResource YardStroke}" />
+            <Setter Property="Opacity" Value="0.5" />
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Margin" Value="16,4" />
         </Style>
         <Style Selector="Border.tree-row:pointerover, Border.tree-row.menu-open">
             <Setter Property="Background" Value="{DynamicResource YardHover}" />
         </Style>
         <Style Selector="Border.tree-row.selected">
             <Setter Property="Background" Value="{DynamicResource YardSelected}" />
+        </Style>
+        <Style Selector="Border.tree-row.drop-before, Border.tree-row.drop-into, Border.tree-row.drop-after">
+            <Setter Property="BorderBrush" Value="{DynamicResource YardAccent}" />
+        </Style>
+        <Style Selector="Border.tree-row.drop-before">
+            <Setter Property="BorderThickness" Value="0,2,0,0" />
+            <Setter Property="Padding" Value="0,2,0,4" />
+        </Style>
+        <Style Selector="Border.tree-row.drop-into">
+            <Setter Property="Background" Value="{DynamicResource YardSelected}" />
+            <Setter Property="BorderThickness" Value="0,2" />
+            <Setter Property="Padding" Value="0,2" />
+        </Style>
+        <Style Selector="Border.tree-row.drop-after">
+            <Setter Property="BorderThickness" Value="0,0,0,2" />
+            <Setter Property="Padding" Value="0,4,0,2" />
         </Style>
         <Style
             Selector="Button.tree-choice /template/ ContentPresenter, Button.tree-choice:pointerover /template/ ContentPresenter, Button.tree-choice:pressed /template/ ContentPresenter, Button.tree-action /template/ ContentPresenter, Button.drag-handle /template/ ContentPresenter">

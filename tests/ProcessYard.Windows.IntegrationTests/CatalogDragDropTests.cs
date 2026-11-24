@@ -14,6 +14,7 @@ public sealed class CatalogDragDropTests
         {
             var primary = Path.Combine(directory.FullName, "managed-apps.json");
             var source = Path.Combine(directory.FullName, "linked.json");
+            var other = Path.Combine(directory.FullName, "other.json");
             await File.WriteAllTextAsync(
                 primary,
                 """
@@ -32,16 +33,34 @@ public sealed class CatalogDragDropTests
                 """
             );
             var store = await CatalogStore.OpenAsync(primary);
-            await store.AddGroupFileAsync(source, permanent: false);
+            const string otherContents = """{"groups":[{"id":"other","name":"Other"}],"applications":[]}""";
+            await File.WriteAllTextAsync(other, otherContents);
+            await store.AddGroupFileAsync(source, permanent: true);
+            await store.AddGroupFileAsync(other, permanent: true);
             Assert.False(CatalogDragDrop.CanDrop(store, false, "project:script", "local", CatalogDropPosition.Into));
             Assert.False(CatalogDragDrop.CanDrop(store, true, "local", "project:root", CatalogDropPosition.Into));
             Assert.False(CatalogDragDrop.CanDrop(store, true, "project:root", null, CatalogDropPosition.Into));
             Assert.True(CatalogDragDrop.CanDrop(store, false, "project:script", "project:child", CatalogDropPosition.Into));
+            Assert.False(CatalogDragDrop.CanDrop(store, true, "project:root", "other", CatalogDropPosition.Into));
+            Assert.False(CatalogDragDrop.CanDrop(store, true, "project:child", "other", CatalogDropPosition.After));
+            Assert.True(CatalogDragDrop.CanDrop(store, true, "project:root", "other", CatalogDropPosition.After));
+
+            var sourceContents = await File.ReadAllTextAsync(source);
+            await store.ReorderGroupFileAsync("project:root", "other", CatalogDropPosition.After);
+            var reopened = await CatalogStore.OpenAsync(primary);
+            string[] expectedOrder = ["local", "other", "project:root"];
+            Assert.Equal(expectedOrder, RootIds(store));
+            Assert.Equal(expectedOrder, RootIds(reopened));
+            Assert.Equal(sourceContents, await File.ReadAllTextAsync(source));
+            Assert.Equal(otherContents, await File.ReadAllTextAsync(other));
         }
         finally
         {
             directory.Delete(recursive: true);
         }
+
+        static IEnumerable<string> RootIds(CatalogStore store)
+            => store.Current.Groups.Where(static group => group.GroupBehavior?.GroupId is null).Select(static group => group.Id);
     }
 
     [Fact]

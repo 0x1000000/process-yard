@@ -143,6 +143,42 @@ public sealed class CatalogStore
         Catalog? expectedSource = null)
         => this.CommitScopedAsync(ownerId, edit, cancellationToken, expectedSource);
 
+    internal bool CanReorderGroupFile(string sourceId, string? destinationId, CatalogDropPosition position)
+        => TryGetGroupFileMove(Volatile.Read(ref this._snapshot).Sources, sourceId, destinationId, position, out _, out _);
+
+    internal async Task ReorderGroupFileAsync(
+        string sourceId,
+        string? destinationId,
+        CatalogDropPosition position,
+        CancellationToken cancellationToken = default)
+    {
+        await this._writer.WaitAsync(cancellationToken);
+        try
+        {
+            if (!TryGetGroupFileMove(this._links, sourceId, destinationId, position, out var source, out var destination) ||
+                source == destination)
+            {
+                return;
+            }
+
+            var links = this._links.RemoveAt(source).Insert(destination, this._links[source]);
+            if (this._links[source].Permanent &&
+                !links.Where(static link => link.Permanent).SequenceEqual(this._links.Where(static link => link.Permanent)))
+            {
+                await this.SaveReferencesAsync(links, cancellationToken);
+            }
+
+            this._links = links;
+            this.Publish();
+        }
+        finally
+        {
+            this._writer.Release();
+        }
+
+        this.Committed?.Invoke();
+    }
+
     public async Task<ImmutableArray<CatalogSaveResult>> CommitBatchAsync(
         IReadOnlyList<CatalogDocumentEdit> edits,
         CancellationToken cancellationToken = default)
@@ -698,6 +734,44 @@ public sealed class CatalogStore
             : links.FirstOrDefault(link
                 => link.Projection is { } projection && DefinitionIds(projection).Contains(id, StringComparer.OrdinalIgnoreCase)
             );
+
+    private static bool TryGetGroupFileMove(
+        ImmutableArray<LinkedCatalog> links,
+        string sourceId,
+        string? destinationId,
+        CatalogDropPosition position,
+        out int source,
+        out int destination)
+    {
+        source = -1;
+        destination = -1;
+        if (position is not (CatalogDropPosition.Before or CatalogDropPosition.After) ||
+            destinationId is null || StringComparer.OrdinalIgnoreCase.Equals(sourceId, destinationId))
+        {
+            return false;
+        }
+
+        for (var index = 0; index < links.Length; index++)
+        {
+            var root = links[index].Status.RootId;
+            if (StringComparer.OrdinalIgnoreCase.Equals(root, sourceId))
+            {
+                source = index;
+            }
+            else if (StringComparer.OrdinalIgnoreCase.Equals(root, destinationId))
+            {
+                destination = index;
+            }
+        }
+
+        if (source < 0 || destination < 0)
+        {
+            return false;
+        }
+
+        destination += (position == CatalogDropPosition.After ? 1 : 0) - (source < destination ? 1 : 0);
+        return true;
+    }
 
     private static IEnumerable<string> DefinitionIds(Catalog catalog)
         => catalog.Groups.Select(static group => group.Id).Concat(catalog.Applications.Select(static entry => entry.Id));

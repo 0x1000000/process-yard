@@ -8,11 +8,25 @@ namespace ProcessYard.App.Editors;
 
 internal sealed class CatalogDragDrop(CatalogStore catalog, Func<bool, string, string?, CatalogDropPosition, Task> move)
 {
+    private const double NestingZoneStart = 0.25;
+    private const double NestingZoneEnd = 0.75;
+    private const double RowMidpoint = 0.5;
+    private const string DropBeforeClass = "drop-before";
+    private const string DropIntoClass = "drop-into";
+    private const string DropAfterClass = "drop-after";
+
     private DragItem? _drag;
+    private Border? _highlightedTarget;
+    private CatalogDropPosition? _highlightedPosition;
 
     internal static bool CanDrop(CatalogStore store, bool group, string source, string? destination, CatalogDropPosition position)
     {
         var owner = store.GetGroupFile(source);
+        if (group && StringComparer.OrdinalIgnoreCase.Equals(owner?.RootId, source))
+        {
+            return store.CanReorderGroupFile(source, destination, position);
+        }
+
         return owner?.RegistrationId == store.GetGroupFile(destination)?.RegistrationId && owner?.RootId != source && CanDrop(
             store.GetDocumentCatalog(source),
             group,
@@ -79,6 +93,7 @@ internal sealed class CatalogDragDrop(CatalogStore catalog, Func<bool, string, s
                 finally
                 {
                     this._drag = null;
+                    this.UpdateHighlight(null, null);
                 }
             },
             Avalonia.Interactivity.RoutingStrategies.Tunnel
@@ -86,7 +101,7 @@ internal sealed class CatalogDragDrop(CatalogStore catalog, Func<bool, string, s
         return handle;
     }
 
-    internal void Target(Control surface, string? id, bool group)
+    internal void Target(Border surface, string? id, bool group)
     {
         Catalog? lastCatalog = null;
         DragItem? lastDrag = null;
@@ -97,15 +112,25 @@ internal sealed class CatalogDragDrop(CatalogStore catalog, Func<bool, string, s
             surface,
             (_, args) =>
             {
-                args.DragEffects = Resolve(args) is not null ? DragDropEffects.Move : DragDropEffects.None;
+                var position = Resolve(args);
+                this.UpdateHighlight(surface, position);
+                args.DragEffects = position is not null ? DragDropEffects.Move : DragDropEffects.None;
                 args.Handled = true;
             }
         );
+        DragDrop.AddDragLeaveHandler(surface, (_, _) =>
+        {
+            if (ReferenceEquals(this._highlightedTarget, surface))
+            {
+                this.UpdateHighlight(null, null);
+            }
+        });
         DragDrop.AddDropHandler(
             surface,
             async (_, args) =>
             {
                 var position = Resolve(args);
+                this.UpdateHighlight(null, null);
                 args.DragEffects = position is not null ? DragDropEffects.Move : DragDropEffects.None;
                 args.Handled = true;
                 if (this._drag is { } source && position is { } accepted)
@@ -147,18 +172,42 @@ internal sealed class CatalogDragDrop(CatalogStore catalog, Func<bool, string, s
             }
 
             var offset = args.GetPosition(surface).Y / Math.Max(1, surface.Bounds.Height);
-            if (group && (!source.Group || offset is >= 0.25 and <= 0.75))
+            var siblingPosition = offset < RowMidpoint ? CatalogDropPosition.Before : CatalogDropPosition.After;
+            if (group && (!source.Group || (offset is >= NestingZoneStart and <= NestingZoneEnd &&
+                                            !catalog.CanReorderGroupFile(source.Id, id, siblingPosition))))
             {
                 return CatalogDropPosition.Into;
             }
 
             if (!source.Group && !group || source.Group && group)
             {
-                return offset < 0.5 ? CatalogDropPosition.Before : CatalogDropPosition.After;
+                return siblingPosition;
             }
 
             return null;
         }
+    }
+
+    private void UpdateHighlight(Border? target, CatalogDropPosition? position)
+    {
+        if (position is null)
+        {
+            target = null;
+        }
+
+        if (ReferenceEquals(this._highlightedTarget, target) && this._highlightedPosition == position)
+        {
+            return;
+        }
+
+        this._highlightedTarget?.Classes.Remove(DropBeforeClass);
+        this._highlightedTarget?.Classes.Remove(DropIntoClass);
+        this._highlightedTarget?.Classes.Remove(DropAfterClass);
+        this._highlightedTarget = target;
+        this._highlightedPosition = position;
+        target?.Classes.Set(DropBeforeClass, position == CatalogDropPosition.Before);
+        target?.Classes.Set(DropIntoClass, position == CatalogDropPosition.Into);
+        target?.Classes.Set(DropAfterClass, position == CatalogDropPosition.After);
     }
 
     private sealed record DragItem(string Id, bool Group);

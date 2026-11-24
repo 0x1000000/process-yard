@@ -264,6 +264,22 @@
             </ControlTemplate>
         </Setter>
     </ControlTheme>
+    <ControlTheme x:Key="StatusDotIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path Data="M3.5 12A8.5 8.5 0 1 0 20.5 12A8.5 8.5 0 1 0 3.5 12Z"
+                              Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path Data="M3.5 12A8.5 8.5 0 1 0 20.5 12A8.5 8.5 0 1 0 3.5 12Z"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineCap="Round"
+                              StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
     <ControlTheme x:Key="PlayIcon" TargetType="ContentControl">
         <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
         <Setter Property="Template">

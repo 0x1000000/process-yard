@@ -44,16 +44,17 @@ public sealed class WindowsProcessRunner : IProcessRunner
         CancellationToken cancellationToken)
     {
         var selection = await this.powerShellLocator.LocateAsync(cancellationToken);
+        var probeDiagnostics = new List<string>(selection.Diagnostics);
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            foreach (var diagnostic in selection.Diagnostics)
-            {
-                output(OutputStream.Manager, diagnostic);
-            }
-
             if (selection.Executable is not { } executable)
             {
+                foreach (var diagnostic in probeDiagnostics)
+                {
+                    output(OutputStream.Manager, diagnostic);
+                }
+
                 output(
                     OutputStream.Manager,
                     "No usable PowerShell executable was found. Check the probe diagnostics and retry after fixing the PowerShell installation."
@@ -101,6 +102,7 @@ public sealed class WindowsProcessRunner : IProcessRunner
                 output(OutputStream.Manager, DescribeLaunchFailure(executable, start, step.Mode, exception));
                 cancellationToken.ThrowIfCancellationRequested();
                 selection = await next.Value.WaitAsync(cancellationToken);
+                probeDiagnostics.AddRange(selection.Diagnostics);
             }
             catch (Exception exception) when (exception is Win32Exception or IOException or InvalidOperationException
                                                   or UnauthorizedAccessException)

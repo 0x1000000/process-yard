@@ -153,6 +153,60 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         }
     }
 
+    internal TimeSpan? GetPreparationElapsed(string id, DateTimeOffset now)
+    {
+        lock (this._gate)
+        {
+            var document = this.catalog.Current;
+            if (Find(document, id) is not { } entry)
+            {
+                return null;
+            }
+
+            var entryKey = Key(entry);
+            var operation = this._lastPreparation.GetValueOrDefault(entryKey);
+            var waiting = operation?.Waiting.Contains(entryKey) == true;
+            var groups = operation?.Requirements.GetValueOrDefault(entryKey) ?? [];
+            var targetEntry = TargetOf(document, entry);
+            var targetKey = Key(targetEntry);
+            var run = this._runs.GetValueOrDefault(targetKey);
+            var target = this._targets.GetValueOrDefault(targetKey);
+            if (waiting
+                ? operation is null || !groups.Any(group => operation.PreparingGroups.Contains(group.Id))
+                : target?.Snapshot.State != ProcessState.Preparing || run is null)
+            {
+                return null;
+            }
+
+            TimeSpan? elapsed = null;
+            if (operation is not null && (waiting || ReferenceEquals(operation, run?.Operation)))
+            {
+                foreach (var step in CatalogTopology.SharedSteps(new(entry, targetEntry, groups)))
+                {
+                    Add(operation.GroupOutput.GetValueOrDefault(step.Id));
+                }
+            }
+
+            if (!waiting && target?.Definition is { PreparationSteps.IsDefaultOrEmpty: false } definition)
+            {
+                foreach (var step in definition.PreparationSteps)
+                {
+                    Add(target.Buffers.GetValueOrDefault(step.Id));
+                }
+            }
+
+            return elapsed;
+
+            void Add(StepRun? step)
+            {
+                if (step is not null)
+                {
+                    elapsed = (elapsed ?? TimeSpan.Zero) + RunElapsedTime.Between(step.StartedAt, step.FinishedAt ?? now);
+                }
+            }
+        }
+    }
+
     public ImmutableArray<Preparation> GetSharedPreparationSteps(string id)
     {
         var document = this.catalog.Current;
@@ -339,6 +393,39 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         id is null ? null : new CatalogTopology(this.catalog.Current).FolderStopTargets(id).Select(Key)
     );
 
+    internal (int Start, int Stop, int Restart) GetFolderActionAvailability(string? id)
+    {
+        lock (this._gate)
+        {
+            var document = this.catalog.Current;
+            if (this._disposed || (id is not null && !document.Groups.Any(group => Ids.Equals(group.Id, id))))
+            {
+                return default;
+            }
+
+            var topology = new CatalogTopology(document);
+            var work = SelectOccurrences(topology.FolderStart(id)).ToArray();
+            var start = work.Where(occurrence =>
+            {
+                var key = Key(occurrence.Target);
+                return !this._deletingTargets.Contains(key) && !this._operations.ContainsKey(key) &&
+                       !this._runs.ContainsKey(key) && !this._restartingTargets.ContainsKey(key) &&
+                       this.ReadSnapshot(document, occurrence.Occurrence).CanStart;
+            }).Select(static occurrence => Key(occurrence.Target)).Distinct(Ids).Count();
+            var stopKeys = id is null
+                ? this._runs.Keys.Concat(this._operations.Keys).Concat(this._restartingTargets.Keys)
+                : topology.FolderStopTargets(id).Select(Key);
+            var stop = stopKeys.Distinct(Ids).Count(key =>
+                (this._operations.TryGetValue(key, out var operations) &&
+                 operations.Any(static operation => !operation.Cancellation.IsCancellationRequested)) ||
+                (this._restartingTargets.TryGetValue(key, out var restart) && !restart.Cancellation.IsCancellationRequested) ||
+                (this._runs.TryGetValue(key, out var run) && !run.Cancellation.IsCancellationRequested));
+            var restart = work.Select(static occurrence => Key(occurrence.Target)).Distinct(Ids)
+                .Count(this.CanRestartActiveTarget);
+            return (start, stop, restart);
+        }
+    }
+
     public async Task<WorkResult> RestartAsync(string id)
     {
         var topology = new CatalogTopology(this.catalog.Current);
@@ -378,6 +465,7 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             {
                 this._restartingTargets.Remove(targetId);
                 restart.Completion.TrySetResult();
+                this.SignalRuntimeChange();
             }
         }
     }
@@ -420,6 +508,7 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                 }
 
                 reservation.Completion.TrySetResult();
+                this.SignalRuntimeChange();
             }
         }
 
@@ -427,13 +516,13 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         {
             if (candidate.Work is { } work)
             {
-                if (!this._runs.TryGetValue(Key(work.Target), out var run) || run.Cancellation.IsCancellationRequested ||
-                    this._restartingTargets.ContainsKey(Key(work.Target)) || this._operations.ContainsKey(Key(work.Target)))
+                var key = Key(work.Target);
+                if (!this.CanRestartActiveTarget(key))
                 {
                     return null;
                 }
 
-                selected.TryAdd(Key(work.Target), work.Target);
+                selected.TryAdd(key, work.Target);
                 return candidate;
             }
 
@@ -505,6 +594,10 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         }
     }
 
+    private bool CanRestartActiveTarget(string key)
+        => this._runs.TryGetValue(key, out var run) && !run.Cancellation.IsCancellationRequested &&
+           !this._restartingTargets.ContainsKey(key) && !this._operations.ContainsKey(key);
+
     private RunSnapshot ReadSnapshot(Catalog document, Entry entry)
     {
         var targetEntry = TargetOf(document, entry);
@@ -573,6 +666,7 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                          ? []
                          : group.PreparationSteps.Where(static step => step.Enabled))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var stepId = CatalogTopology.SharedStepId(group, step);
                 var execution = this.CreateStep(group.Id, stepId);
                 lock (this._gate)
@@ -620,7 +714,7 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                     var target = this.GetTarget(entry);
                     target.Definition = entry;
                     target.Buffers.Clear();
-                    run = new(occurrence);
+                    run = new(occurrence, operation);
                     this._runs.Add(Key(entry), run);
                     target.Snapshot = target.Snapshot with
                     {
@@ -1094,11 +1188,14 @@ public sealed partial class RuntimeManager : IAsyncDisposable
 
     private async Task<int?> RunPreparationAsync(string ownerId, Preparation definition, StepRun step, CancellationToken token)
     {
+        var state = ProcessState.Failed;
+        int? exit = null;
+        string? diagnostic = null;
         try
         {
             this._logger?.LogDebug("Starting preparation for {TargetId}, step {StepId}", ownerId, definition.Id);
             var resolved = this.catalog.ResolvePreparation(ownerId, definition);
-            var exit = await this.runner.PrepareAsync(resolved, step.Append, token);
+            exit = await this.runner.PrepareAsync(resolved, step.Append, token);
             this._logger?.Log(
                 exit is null or 0 ? LogLevel.Information : LogLevel.Warning,
                 "Preparation finished for {TargetId}, step {StepId}, with code {ExitCode}",
@@ -1106,36 +1203,40 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                 definition.Id,
                 exit
             );
-            lock (this._gate)
+            if (exit is not (null or 0))
             {
-                if (exit is not (null or 0))
-                {
-                    step.Append(OutputStream.Manager, $"Preparation step '{definition.Name}' exited with code {exit}.");
-                }
-
-                step.Finish(exit is null or 0 ? ProcessState.Completed : ProcessState.Failed, exit);
+                diagnostic = $"Preparation step '{definition.Name}' exited with code {exit}.";
             }
 
+            state = exit is null or 0 ? ProcessState.Completed : ProcessState.Failed;
             return exit;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            lock (this._gate)
-            {
-                step.Finish(ProcessState.Stopped, null);
-            }
-
+            state = ProcessState.Stopped;
+            exit = null;
             throw;
         }
         catch (Exception exception)
         {
+            state = token.IsCancellationRequested ? ProcessState.Stopped : ProcessState.Failed;
+            exit = null;
+            diagnostic = $"Preparation step '{definition.Name}' failed: {exception.Message}";
+            throw;
+        }
+        finally
+        {
             lock (this._gate)
             {
-                step.Append(OutputStream.Manager, $"Preparation step '{definition.Name}' failed: {exception.Message}");
-                step.Finish(token.IsCancellationRequested ? ProcessState.Stopped : ProcessState.Failed, null);
-            }
+                var finished = step.Finish(state, exit);
+                if (diagnostic is not null)
+                {
+                    step.Append(OutputStream.Manager, diagnostic);
+                }
 
-            throw;
+                var elapsed = RunElapsedTime.Format(RunElapsedTime.Between(step.StartedAt, finished));
+                step.Append(OutputStream.Manager, $"Elapsed time: {elapsed}");
+            }
         }
     }
 
@@ -1380,11 +1481,13 @@ public sealed partial class RuntimeManager : IAsyncDisposable
 
         internal void Append(OutputStream stream, string text) => this.Output.Append(stream, text, DateTimeOffset.UtcNow);
 
-        internal void Finish(ProcessState state, int? exitCode)
+        internal DateTimeOffset Finish(ProcessState state, int? exitCode)
         {
             this.State = state;
             this.ExitCode = exitCode;
-            this.FinishedAt = DateTimeOffset.UtcNow;
+            var finished = DateTimeOffset.UtcNow;
+            this.FinishedAt = finished;
+            return finished;
         }
     }
 
@@ -1407,9 +1510,11 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         internal TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private sealed class Run(StartOccurrence occurrence)
+    private sealed class Run(StartOccurrence occurrence, StartOperation operation)
     {
         internal StartOccurrence Occurrence { get; } = occurrence;
+
+        internal StartOperation Operation { get; } = operation;
 
         internal string? StopFailure { get; set; }
 

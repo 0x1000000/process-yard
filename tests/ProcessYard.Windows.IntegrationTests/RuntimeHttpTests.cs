@@ -163,13 +163,16 @@ public sealed class RuntimeHttpTests
 
             using var buildOutput = await CallMcpAsync(
                 """
-                {"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"get_step_output","arguments":{"id":"alias","stepId":"folder:build","limit":1}}}
+                {"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"get_step_output","arguments":{"id":"alias","stepId":"folder:build","limit":2}}}
                 """
             );
-            Assert.Equal(
-                "build complete",
-                Assert.Single(buildOutput.RootElement.GetProperty("entries").EnumerateArray()).GetProperty("text").GetString()
-            );
+            var buildEntries = buildOutput.RootElement.GetProperty("entries");
+            Assert.Equal(2, buildEntries.GetArrayLength());
+            Assert.Equal("build complete", buildEntries[0].GetProperty("text").GetString());
+            var buildStep = Assert.Single(runtime.Describe("alias")!.Steps!, static step => step.Id == "folder:build");
+            var buildElapsed = Assert.IsType<DateTimeOffset>(buildStep.FinishedAt) -
+                               Assert.IsType<DateTimeOffset>(buildStep.StartedAt);
+            Assert.Equal($"Elapsed time: {buildElapsed.Minutes}:{buildElapsed.Seconds:00}", buildEntries[1].GetProperty("text").GetString());
             using var cleared = await CallMcpAsync(
                 """
                 {"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"clear_step_output","arguments":{"id":"alias","stepId":"folder:build"}}}

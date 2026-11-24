@@ -97,7 +97,8 @@ internal sealed class RuntimeOutputPanel : UserControl
             new OutputView(
                 runtime.Get(id),
                 step is null ? null : runtime.ReadOutput(id, step, limit: OutputReadLimits.MaxStepLines),
-                step is null ? runtime.ReadLog(id, OutputReadLimits.MaxLogLines) : null
+                step is null ? runtime.ReadLog(id, OutputReadLimits.MaxLogLines) : null,
+                Runtime: runtime
             )
         ),
         step => Task.FromResult(runtime.ClearOutput(id, step) ? null : "Output is unavailable.")
@@ -496,6 +497,12 @@ internal sealed class RuntimeOutputPanel : UserControl
             this._status.Text += $" · Last script run: {RuntimeStatusLabels.GetLabel(snapshot.ScriptResult)}";
         }
 
+        if (view.Error is null &&
+            RuntimeStatusLabels.ElapsedText(view.Runtime, snapshot, this._target.RunApplication) is { } elapsed)
+        {
+            this._status.Text += $" · {elapsed}";
+        }
+
         DesktopApp.SetCommandHint(this.StatusBadge, $"Current runtime status. {snapshot?.StatusHint ?? this._status.Text}");
         if (!this._explicitSource && !this._primarySelected && this._target is { WatchLog: true, LogWatch.Primary: true } &&
             snapshot?.State is ProcessState.Running or ProcessState.Processing or ProcessState.WaitingAfterSuccess
@@ -654,7 +661,8 @@ internal sealed class RuntimeOutputPanel : UserControl
         }
     }
 
-    internal sealed record OutputView(RunSnapshot? Snapshot, OutputPage? Output, LogObservation? Log, string? Error = null);
+    internal sealed record OutputView(
+        RunSnapshot? Snapshot, OutputPage? Output, LogObservation? Log, string? Error = null, RuntimeManager? Runtime = null);
 
     private sealed record Source(string? StepId, string Label, bool IsRuntime = false)
     {

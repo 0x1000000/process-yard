@@ -147,7 +147,7 @@ public sealed class PowerShellLocatorTests
             _ =>
             {
                 probes++;
-                return Task.FromResult<(Version?, string?)>((null, null));
+                return Task.FromResult<(Version?, string?)>((null, "Windows error 5: Access is denied."));
             },
             "legacy"
         );
@@ -174,7 +174,12 @@ public sealed class PowerShellLocatorTests
             Assert.Equal(1, step.ExitCode);
             var lines = runtime.ReadOutput(entry.Id, preparation.Id)!.Entries;
             Assert.Collection(
-                lines,
+                lines.Take(3),
+                line =>
+                {
+                    Assert.Equal(OutputStream.Manager, line.Stream);
+                    Assert.Equal("PowerShell version probe failed for 'legacy': Windows error 5: Access is denied.", line.Text);
+                },
                 line =>
                 {
                     Assert.Equal(OutputStream.Manager, line.Stream);
@@ -196,5 +201,29 @@ public sealed class PowerShellLocatorTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task LegacyFallbackSuppressesFailedCandidateInManagerOutput()
+    {
+        var legacy = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        var locator = new PowerShellLocator(
+            static () => ["alias"],
+            path => Task.FromResult<(Version?, string?)>(path == legacy
+                ? (new Version(5, 1), null)
+                : (null, "Windows error 5: Access is denied.")),
+            legacy
+        );
+        var runner = new WindowsProcessRunner(null, locator);
+        var output = new List<(OutputStream Stream, string Text)>();
+
+        var exitCode = await runner.PrepareAsync(
+            new Preparation("script", "Script", "exit 0"),
+            (stream, text) => output.Add((stream, text)),
+            CancellationToken.None
+        ).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(0, exitCode);
+        Assert.DoesNotContain(output, static line => line.Stream == OutputStream.Manager);
     }
 }

@@ -8,6 +8,8 @@ namespace ProcessYard.App.Editors;
 
 internal sealed class PlacementDefinitionPage : WorkspacePage
 {
+    private const double MultilineFieldMinHeight = 65;
+
     internal PlacementDefinitionPage(
         Catalog catalog,
         Group group,
@@ -20,9 +22,25 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
         source?.RootId == group.Id
     )
     {
-        var name = this.Field("Name", group.Name, "The name shown for this group in the catalog.", required: true);
+        var nameFields = new StackPanel { Spacing = EditFormSpacing.LabelSpacing };
+        var idFields = new StackPanel { Spacing = EditFormSpacing.LabelSpacing };
+        var name = Field(nameFields, "Name", group.Name, "The name shown for this group in the catalog.", required: true);
+        this.AddIdField(idFields, source?.Namespace);
+        var identity = new Grid
+        {
+            ColumnDefinitions = new("*,*"),
+            ColumnSpacing = EditFormSpacing.SectionSpacing,
+            Children = { nameFields, idFields }
+        };
+        Grid.SetColumn(idFields, 1);
+        if (this._namespace is not null)
+        {
+            identity.Margin = EditFormSpacing.BeforeField;
+        }
+
+        this._fields.Children.Add(identity);
         _ = new FieldFeedback(
-            this._fields,
+            nameFields,
             name,
             () =>
             {
@@ -41,6 +59,15 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
             },
             static () => { }
         );
+        var description = Field(
+            this._fields,
+            "Description",
+            group.Description,
+            "Optional notes about this group.",
+            required: false,
+            multiline: true
+        );
+        this._fields.Children.Add(this._placement);
         var preparation = new PreparationFields(
             group.PreparationSteps,
             source is null ? null : CatalogStore.ConfigDirectoryToken
@@ -52,6 +79,7 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
                 {
                     Id = CatalogIds.Qualify(source?.Namespace, this._id.Text?.Trim() ?? ""),
                     Name = name.Text?.Trim() ?? "",
+                    Description = string.IsNullOrWhiteSpace(description.Text) ? null : description.Text.Trim(),
                     GroupBehavior = this._placement.Value,
                     PreparationSteps = preparation.Read()
                 },
@@ -63,6 +91,8 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
     internal PlacementDefinitionPage(Catalog catalog, Entry link, Func<Entry, Task<string?>> save, string? groupNamespace = null)
         : this("Link", link.Id, new PlacementFields(catalog, link.GroupBehavior), groupNamespace)
     {
+        this.AddIdField(this._fields, groupNamespace);
+        this._fields.Children.Add(this._placement);
         var choices = catalog.Applications.Where(static entry => entry.TargetId is null)
             .Select(static entry => new TargetChoice(entry.Id, $"{entry.Name} ({CatalogIds.Local(entry.Id)})"))
             .ToArray();
@@ -102,9 +132,11 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
         bool editNamespace = false)
     {
         this._title = $"{title} definition";
+        this._id = new TextBox { Text = CatalogIds.Local(id) };
         if (editNamespace)
         {
-            this._namespace = this.Field(
+            this._namespace = Field(
+                this._fields,
                 "Namespace",
                 groupNamespace ?? "",
                 "A prefix for the IDs defined in this group file.",
@@ -112,32 +144,41 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
             );
         }
 
-        this._id = this.Field("ID", CatalogIds.Local(id), "The unique ID used to reference this catalog item.", required: true);
-        this._fields.Children.Remove(this._id);
-        this._fields.Children.Add(DefinitionIdField.WithPrefix(this._id, groupNamespace, this._namespace));
+        this._placement = placement;
+    }
+
+    private void AddIdField(Panel panel, string? groupNamespace)
+    {
+        AddField(panel, this._id, "ID", "The unique ID used to reference this catalog item.", required: true);
         _ = new FieldFeedback(
-            this._fields,
+            panel,
             this._id,
             () => CatalogValidation.IsValidId(this._id.Text?.Trim() ?? "")
                 ? null
                 : "Enter an ID using letters, digits, dots, underscores, or hyphens.",
             static () => { }
         );
-        this._placement = placement;
-        this._fields.Children.Add(placement);
+        var index = panel.Children.IndexOf(this._id);
+        panel.Children.RemoveAt(index);
+        panel.Children.Insert(index, DefinitionIdField.WithPrefix(this._id, groupNamespace, this._namespace));
     }
 
-    private TextBox Field(string label, string value, string hint, bool required)
+    private static TextBox Field(Panel panel, string label, string? value, string hint, bool required, bool multiline = false)
     {
-        var field = new TextBox { Text = value };
-        this._fields.Children.Add(
+        var field = new TextBox { Text = value, AcceptsReturn = multiline, MinHeight = multiline ? MultilineFieldMinHeight : 0 };
+        AddField(panel, field, label, hint, required);
+        return field;
+    }
+
+    private static void AddField(Panel panel, TextBox field, string label, string hint, bool required)
+    {
+        panel.Children.Add(
             new FieldLabel(field, label, hint, required)
             {
-                Margin = this._fields.Children.Count == 0 ? default : EditFormSpacing.BeforeField
+                Margin = panel.Children.Count == 0 ? default : EditFormSpacing.BeforeField
             }
         );
-        this._fields.Children.Add(field);
-        return field;
+        panel.Children.Add(field);
     }
 
     private void AddSave(Func<Task<string?>> execute)
