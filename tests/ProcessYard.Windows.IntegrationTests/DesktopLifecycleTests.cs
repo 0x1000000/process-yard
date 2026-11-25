@@ -188,6 +188,7 @@ public sealed class DesktopLifecycleTests
                         );
                         Click(window, "Desktop fixture, Stopped");
                         await VerifyCatalogEditingAsync(window, lifetime, session, directory.FullName, deadline.Token);
+                        await VerifyGroupEnvironmentEditingAsync(window, directory.FullName, deadline.Token);
                         var beforeStart = session.Runtime.Get("fixture")!.TransitionSequence;
                         Click(window, "Start");
 
@@ -719,6 +720,66 @@ public sealed class DesktopLifecycleTests
                 token
             );
         }
+    }
+
+    private static async Task VerifyGroupEnvironmentEditingAsync(Window window, string directory, CancellationToken token)
+    {
+        var path = Path.Combine(directory, "group-editor-catalog.json");
+        var store = await CatalogStore.OpenAsync(path, token);
+        var shell = Assert.IsType<DesktopShell>(window.Content);
+        var previous = shell.Page;
+        try
+        {
+            var (editor, environment) = await OpenEditorAsync(new("group", "Group", null, []), null);
+            environment.Text = "MISSING_SEPARATOR";
+            await CheckInvalidAsync(editor);
+            environment.Text = "NAME=one\nname=two";
+            await CheckInvalidAsync(editor);
+            environment.Text = "NAME=";
+            Click(editor, "Save");
+            await WaitUntilAsync(() => !editor.IsSaving && store.Current.Groups.Length == 1, token);
+
+            store = await CatalogStore.OpenAsync(path, token);
+            var saved = Assert.Single(store.Current.Groups);
+            (editor, environment) = await OpenEditorAsync(saved, saved.Id);
+            Assert.Equal("NAME=", environment.Text);
+            environment.Text = "";
+            Click(editor, "Save");
+            await WaitUntilAsync(() => !editor.IsSaving && store.Current.Groups[0].Environment is null, token);
+            Assert.Null(Assert.Single((await CatalogStore.OpenAsync(path, token)).Current.Groups).Environment);
+        }
+        finally
+        {
+            shell.Page = previous;
+        }
+
+        async Task<(PlacementDefinitionPage Editor, TextBox Environment)> OpenEditorAsync(Group group, string? originalId)
+        {
+            var editor = new PlacementDefinitionPage(
+                store.Current,
+                group,
+                async (updated, _) =>
+                {
+                    await store.CommitAsync(catalog => CatalogEdits.SaveGroup(catalog, updated, originalId));
+                    return null;
+                },
+                source: null
+            );
+            shell.Page = editor;
+            await WaitUntilAsync(() => editor.GetVisualDescendants().OfType<TextBox>().Any(IsEnvironmentField), token);
+            return (editor, Assert.Single(editor.GetVisualDescendants().OfType<TextBox>(), IsEnvironmentField));
+        }
+
+        async Task CheckInvalidAsync(PlacementDefinitionPage editor)
+        {
+            await WaitUntilAsync(() => editor.GetVisualDescendants().OfType<TextBlock>()
+                .Any(static text => text.IsVisible && text.Text == EnvironmentFields.InvalidOverride), token);
+            Click(editor, "Save");
+            Assert.Empty(store.Current.Groups);
+        }
+
+        static bool IsEnvironmentField(TextBox field)
+            => Avalonia.Automation.AutomationProperties.GetName(field) == "Environment variables";
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken cancellationToken)

@@ -24,6 +24,10 @@ public sealed record Group(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Description { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonConverter(typeof(GroupEnvironmentJsonConverter))]
+    public ImmutableDictionary<string, string>? Environment { get; init; }
 }
 
 public sealed record Entry(

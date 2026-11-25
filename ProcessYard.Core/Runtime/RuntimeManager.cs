@@ -979,7 +979,8 @@ public sealed partial class RuntimeManager : IAsyncDisposable
 
                 token.ThrowIfCancellationRequested();
                 ranLocalStep = true;
-                var exit = await this.RunPreparationAsync(entry.Id, step, this.Capture(target, step.Id), token);
+                var configured = step with { Environment = run.Occurrence.ApplyEnvironment(step.Environment) };
+                var exit = await this.RunPreparationAsync(entry.Id, configured, this.Capture(target, step.Id), token);
                 if (exit is not (null or 0))
                 {
                     Finish(ProcessState.Failed, exit, $"Preparation step '{step.Name}' exited with code {exit}.");
@@ -1001,7 +1002,10 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             {
                 this._logger?.LogDebug("Dispatching managed launch for {TargetId}", entry.Id);
                 var exit = await this.runner.LaunchWithProcessIdAsync(
-                    this.catalog.ResolveLaunch(entry.Id, launch),
+                    this.catalog.ResolveLaunch(
+                        entry.Id,
+                        launch with { Environment = run.Occurrence.ApplyEnvironment(launch.Environment) }
+                    ),
                     processId =>
                     {
                         lock (this._gate)

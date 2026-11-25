@@ -68,24 +68,48 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
             multiline: true
         );
         this._fields.Children.Add(this._placement);
+        var environment = Field(
+            this._fields,
+            "Environment variables",
+            EnvironmentFields.Format(group.Environment),
+            "Enter one NAME=value per line. Descendant apps inherit these values. Remove a line to let an ancestor's value apply. Use NAME= for an empty value.",
+            required: false,
+            multiline: true
+        );
+        _ = new FieldFeedback(
+            this._fields,
+            environment,
+            () => EnvironmentFields.TryRead(environment.Text, group.Environment, out _)
+                ? null
+                : EnvironmentFields.InvalidOverride,
+            static () => { }
+        );
         var preparation = new PreparationFields(
             group.PreparationSteps,
             source is null ? null : CatalogStore.ConfigDirectoryToken
         );
         preparation.Margin = EditFormSpacing.BeforeField;
         this._fields.Children.Add(preparation);
-        this.AddSave(() => save(
+        this.AddSave(() =>
+        {
+            if (!EnvironmentFields.TryRead(environment.Text, group.Environment, out var variables))
+            {
+                return Task.FromResult<string?>(EnvironmentFields.InvalidOverride);
+            }
+
+            return save(
                 group with
                 {
                     Id = CatalogIds.Qualify(source?.Namespace, this._id.Text?.Trim() ?? ""),
                     Name = name.Text?.Trim() ?? "",
                     Description = string.IsNullOrWhiteSpace(description.Text) ? null : description.Text.Trim(),
                     GroupBehavior = this._placement.Value,
-                    PreparationSteps = preparation.Read()
+                    PreparationSteps = preparation.Read(),
+                    Environment = variables
                 },
                 this._namespace?.Text?.Trim() ?? ""
-            )
-        );
+            );
+        });
     }
 
     internal PlacementDefinitionPage(Catalog catalog, Entry link, Func<Entry, Task<string?>> save, string? groupNamespace = null)

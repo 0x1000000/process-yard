@@ -27,7 +27,7 @@ internal static class EnvironmentFields
         {
             var separator = line.IndexOf('=');
             var name = separator < 0 ? "" : line[..separator].Trim();
-            if (name.Length == 0 || !parsed.TryAdd(name, line[(separator + 1)..]))
+            if (name.Length == 0 || line.Contains('\0') || !parsed.TryAdd(name, line[(separator + 1)..]))
             {
                 variables = null;
                 return false;

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Text.Json;
 using ProcessYard.Core;
@@ -307,6 +308,11 @@ public sealed class LinkedGroupFileTests
                 StartupTimeoutSeconds: 10
             )
         );
+        root = root with
+        {
+            Environment = ImmutableDictionary<string, string>.Empty
+                .Add(CatalogStore.ConfigDirectoryVariable.ToLowerInvariant(), "inherited")
+        };
         await File.WriteAllTextAsync(path, temporary.Definition(ns, root, app));
 
         await using var session = await ManagerSession.OpenAsync(temporary.Profile, new WindowsProcessRunner());
@@ -348,6 +354,11 @@ public sealed class LinkedGroupFileTests
             (Assert.Single(session.Catalog.Current.Groups).Id, Assert.Single(session.Catalog.Current.Groups).Name)
         );
         Assert.Equal("renamed:app", Assert.Single(session.Catalog.Current.Applications).Id);
+        var savedRoot = Assert.Single(JsonSerializer.Deserialize(
+                await File.ReadAllTextAsync(path), CatalogDocumentJson.Default.CatalogDocument
+            )!.Groups);
+        Assert.NotNull(savedRoot.Environment);
+        Assert.Equal("inherited", savedRoot.Environment[CatalogStore.ConfigDirectoryVariable]);
         Assert.Empty((await CatalogStore.OpenAsync(temporary.Primary)).GroupFiles);
     }
 

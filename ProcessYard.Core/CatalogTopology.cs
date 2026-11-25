@@ -2,7 +2,15 @@ using System.Collections.Immutable;
 
 namespace ProcessYard.Core;
 
-public sealed record StartOccurrence(Entry Occurrence, Entry Target, ImmutableArray<Group> Prerequisites);
+public sealed record StartOccurrence(Entry Occurrence, Entry Target, ImmutableArray<Group> Prerequisites)
+{
+    internal ImmutableDictionary<string, string>? GroupEnvironment { get; init; }
+
+    internal ImmutableDictionary<string, string>? ApplyEnvironment(ImmutableDictionary<string, string>? environment)
+        => this.GroupEnvironment is { } inherited && environment is not null
+            ? inherited.SetItems(environment)
+            : environment ?? this.GroupEnvironment;
+}
 
 public sealed record StartBranch(bool Parallel, ImmutableArray<StartBranch> Children, StartOccurrence? Work);
 
@@ -136,7 +144,40 @@ public sealed class CatalogTopology(Catalog catalog)
         }
 
         prerequisites.Reverse();
-        return new(occurrence, this.Target(occurrence), prerequisites.ToImmutable());
+        var target = this.Target(occurrence);
+        var environment = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.OrdinalIgnoreCase);
+        AddGroupEnvironment(target.GroupBehavior?.GroupId);
+        if (occurrence.TargetId is not null)
+        {
+            AddGroupEnvironment(occurrence.GroupBehavior?.GroupId);
+        }
+
+        return new(occurrence, target, prerequisites.ToImmutable())
+        {
+            GroupEnvironment = environment.Count == 0 ? null : environment.ToImmutable()
+        };
+
+        void AddGroupEnvironment(string? groupId)
+        {
+            var ancestors = new Stack<Group>();
+            while (groupId is not null)
+            {
+                var group = this._groups[groupId];
+                ancestors.Push(group);
+                groupId = group.GroupBehavior?.GroupId;
+            }
+
+            foreach (var group in ancestors)
+            {
+                if (group.Environment is { } variables)
+                {
+                    foreach (var (name, value) in variables)
+                    {
+                        environment[name] = value;
+                    }
+                }
+            }
+        }
     }
 
     private Entry Target(Entry occurrence) => occurrence.TargetId is { } id ? this._entries[id] : occurrence;

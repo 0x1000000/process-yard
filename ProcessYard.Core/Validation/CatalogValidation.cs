@@ -47,6 +47,19 @@ public static partial class CatalogValidation
             }
 
             CheckSteps(group.PreparationSteps, null, field);
+            if (group.Environment is { } environment)
+            {
+                var variables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (name, value) in environment)
+                {
+                    if (string.IsNullOrWhiteSpace(name) || name.Contains('=') || name.Contains('\0') ||
+                        value is null || value.Contains('\0') || !variables.Add(name))
+                    {
+                        Error(field + ".environment", "Supply unique, valid environment variable names and string values.");
+                        break;
+                    }
+                }
+            }
         }
 
         foreach (var entry in catalog.Applications)
