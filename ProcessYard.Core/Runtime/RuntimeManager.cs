@@ -54,6 +54,12 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(maxLines));
         }
 
+        var observation = this.ReadRetainedLog(id);
+        return observation is null ? null : observation with { Lines = observation.Lines.TakeLast(maxLines).ToImmutableArray() };
+    }
+
+    public LogObservation? ReadRetainedLog(string id)
+    {
         var document = this.catalog.Current;
         var entry = Find(document, id);
         if (entry is null)
@@ -76,8 +82,7 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                 );
             }
 
-            var observation = watch.Monitor.Current;
-            return observation with { Lines = observation.Lines.TakeLast(maxLines).ToImmutableArray() };
+            return watch.Monitor.Current;
         }
     }
 
@@ -225,19 +230,10 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(limit));
         }
 
-        lock (this._gate)
-        {
-            if (!this.TryGetOutput(id, stepId, out var buffer, out var targetId))
-            {
-                return null;
-            }
-
-            var page = buffer?.Read(after, limit) ?? new([], null, null, false);
-            return targetId is not null && page.Entries.Any(line => line.TargetId != targetId)
-                ? page with { Entries = page.Entries.Select(line => line with { TargetId = targetId }).ToImmutableArray() }
-                : page;
-        }
+        return this.ReadOutputCore(id, stepId, after, limit);
     }
+
+    public OutputPage? ReadRetainedOutput(string id, string stepId) => this.ReadOutputCore(id, stepId, null, null);
 
     public bool ClearOutput(string id, string stepId)
     {
@@ -1326,6 +1322,22 @@ public sealed partial class RuntimeManager : IAsyncDisposable
 
     private static IEnumerable<StartOccurrence> SelectOccurrences(StartBranch branch)
         => branch.Work is { } work ? [work] : branch.Children.SelectMany(SelectOccurrences);
+
+    private OutputPage? ReadOutputCore(string id, string stepId, long? after, int? limit)
+    {
+        lock (this._gate)
+        {
+            if (!this.TryGetOutput(id, stepId, out var buffer, out var targetId))
+            {
+                return null;
+            }
+
+            var page = buffer?.Read(after, limit) ?? new([], null, null, false);
+            return targetId is not null && page.Entries.Any(line => line.TargetId != targetId)
+                ? page with { Entries = page.Entries.Select(line => line with { TargetId = targetId }).ToImmutableArray() }
+                : page;
+        }
+    }
 
     private bool TryGetOutput(string id, string stepId, out OutputBuffer? buffer, out string? targetId)
     {

@@ -72,6 +72,17 @@ public sealed class PlaygroundTests
         await playground.CallAsync("stop_managed_app", """{"id":"backend"}""");
         var log = await playground.CallAsync("get_log_output", """{"id":"backend"}""");
         Assert.Equal("synthetic request 2", log["lines"]![0]!.GetValue<string>());
+        var filteredLog = await playground.CallAsync(
+            "get_log_output",
+            """{"id":"backend","lineRegex":"[eq]+","maxLines":1}"""
+        );
+        Assert.Equal("synthetic request 2", Assert.Single(filteredLog["lines"]!.AsArray())!.GetValue<string>());
+        var logSearch = await playground.CallAsync(
+            "search_output",
+            """{"id":"backend","pattern":"(?m)^synthetic request 2$","existsOnly":true}"""
+        );
+        Assert.True(logSearch["found"]!.GetValue<bool>());
+        Assert.True(logSearch["complete"]!.GetValue<bool>());
 
         await playground.CallAsync("start_managed_app_group", """{"groupId":"parent","wait":0}""");
         var initial = await playground.CallAsync("get_managed_app", """{"id":"watcher"}""");

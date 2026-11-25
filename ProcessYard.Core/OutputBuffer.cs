@@ -45,7 +45,7 @@ internal sealed class OutputBuffer(string targetId, string stepId, int lineLimit
         }
     }
 
-    public OutputPage Read(long? after = null, int limit = OutputReadLimits.DefaultStepLines)
+    public OutputPage Read(long? after = null, int? limit = OutputReadLimits.DefaultStepLines)
     {
         if (limit is < OutputReadLimits.MinLines or > OutputReadLimits.MaxStepLines)
         {
@@ -54,9 +54,9 @@ internal sealed class OutputBuffer(string targetId, string stepId, int lineLimit
 
         lock (this._gate)
         {
-            var entries = after is { } cursor
-                ? this._lines.Where(line => line.Sequence > cursor).Take(limit)
-                : this._lines.Skip(Math.Max(0, this._lines.Count - limit));
+            var entries = limit is not { } count ? this._lines.AsEnumerable() : after is { } cursor
+                ? this._lines.Where(line => line.Sequence > cursor).Take(count)
+                : this._lines.Skip(Math.Max(0, this._lines.Count - count));
             return new(
                 entries.ToImmutableArray(),
                 this._lines.FirstOrDefault()?.Sequence,

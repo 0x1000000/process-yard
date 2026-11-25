@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using ModelContextProtocol.Protocol;
 using ProcessYard.Core;
 using ProcessYard.Core.Runtime;
@@ -15,16 +16,26 @@ internal static class RuntimeTools
     private const string GetStepOutputTool = "get_step_output";
     private const string ClearStepOutputTool = "clear_step_output";
     private const string GetLogOutputTool = "get_log_output";
+    private const string SearchOutputTool = "search_output";
     private const string GetLogFilePathTool = "get_log_file_path";
     private const string WaitForStatusTool = "wait_for_managed_app_status";
     private const string StatusesParameter = "statuses";
     private const string AfterSequenceParameter = "afterSequence";
+    private const string ThroughSequenceParameter = "throughSequence";
+    private const string LineRegexParameter = "lineRegex";
+    private const string PatternParameter = "pattern";
+    private const string ExistsOnlyParameter = "existsOnly";
+    private const string MaxMatchesParameter = "maxMatches";
+    private const string WatchingLogStatus = "watching";
     private const string AfterTransitionParameter = "afterTransition";
     private const string TimeoutSecondsParameter = "timeoutSeconds";
     private const int DefaultStatusTimeoutSeconds = 60;
     private const int MaxWaitSeconds = 2_147_483;
 
     private static readonly string ActionWaitSchema = "{" + AutomationToolSchemas.WaitProperty + "}";
+    private static readonly string RegexSchema = FormattableString.Invariant(
+        $$$"""{"type":"string","maxLength":{{{OutputRegex.MaxPatternCharacters}}},"description":"{{{OutputRegex.DialectDescription}}}"}"""
+    );
 
     internal static IReadOnlyList<Tool> Tools { get; } =
     [
@@ -33,9 +44,9 @@ internal static class RuntimeTools
         Create(RestartTool, "Restart an application or link.", ActionWaitSchema),
         Create(
             GetStepOutputTool,
-            "Read a page of output from a step.",
+            "Read a page of retained step output. With lineRegex, scan from oldest to newest and return each matching line once. Continue with nextAfterSequence as afterSequence and newestSequence as throughSequence. An empty page can include a continuation cursor.",
             FormattableString.Invariant(
-                $$$"""{"{{{AutomationParameterNames.StepId}}}":{"type":"string"},"{{{AfterSequenceParameter}}}":{"type":"integer","minimum":0},"{{{AutomationParameterNames.Limit}}}":{"type":"integer","minimum":{{{OutputReadLimits.MinLines}}},"maximum":{{{OutputReadLimits.MaxStepLines}}}}}"""
+                $$$"""{"{{{AutomationParameterNames.StepId}}}":{"type":"string"},"{{{AfterSequenceParameter}}}":{"type":"integer","minimum":0},"{{{ThroughSequenceParameter}}}":{"type":"integer","minimum":0,"description":"Optional inclusive endpoint for a filtered scan."},"{{{AutomationParameterNames.Limit}}}":{"type":"integer","minimum":{{{OutputReadLimits.MinLines}}},"maximum":{{{OutputReadLimits.MaxStepLines}}}},"{{{LineRegexParameter}}}":{{{RegexSchema}}}}"""
             ),
             AutomationParameterNames.StepId
         ),
@@ -47,10 +58,18 @@ internal static class RuntimeTools
         ),
         Create(
             GetLogOutputTool,
-            "Read the current watched log tail.",
+            "Read the current watched log tail. With lineRegex, return up to maxLines of the newest matching lines in chronological order. Each matching line appears once.",
             FormattableString.Invariant(
-                $$$"""{"{{{AutomationParameterNames.MaxLines}}}":{"type":"integer","minimum":{{{OutputReadLimits.MinLines}}},"maximum":{{{OutputReadLimits.MaxLogLines}}}}}"""
+                $$$"""{"{{{AutomationParameterNames.MaxLines}}}":{"type":"integer","minimum":{{{OutputReadLimits.MinLines}}},"maximum":{{{OutputReadLimits.MaxLogLines}}}},"{{{LineRegexParameter}}}":{{{RegexSchema}}}}"""
             )
+        ),
+        Create(
+            SearchOutputTool,
+            "Search retained step output or the watched log tail as one text joined by LF. Matches can span lines and include zero-based UTF-16 offsets and bounded excerpts. Use existsOnly to stop at the first match and return no excerpts. complete is false if a limit prevents returning all requested results. found is null if the search cannot determine whether a match exists. sourceTruncated indicates that earlier text was omitted before the search.",
+            FormattableString.Invariant(
+                $$$"""{"{{{AutomationParameterNames.StepId}}}":{"type":"string","description":"Step to search. Omit to search the watched log tail."},"{{{PatternParameter}}}":{{{RegexSchema}}},"{{{ExistsOnlyParameter}}}":{"type":"boolean","default":false},"{{{MaxMatchesParameter}}}":{"type":"integer","minimum":1,"maximum":{{{OutputRegex.MaxMatches}}},"default":{{{OutputRegex.MaxMatches}}}}}"""
+            ),
+            PatternParameter
         ),
         Create(GetLogFilePathTool, "Read the selected log path and watch status.", "{}"),
         Create(
@@ -103,14 +122,24 @@ internal static class RuntimeTools
                         }
                     );
                 case GetLogOutputTool:
-                    var log = runtime.ReadLog(
-                        id,
-                        (int)(Number(
-                            AutomationParameterNames.MaxLines,
-                            OutputReadLimits.MaxLogLines,
-                            OutputReadLimits.MinLines
-                        ) ?? AutomationDefaults.LogLines)
-                    );
+                    var maxLines = (int)(Number(
+                        AutomationParameterNames.MaxLines, OutputReadLimits.MaxLogLines, OutputReadLimits.MinLines
+                    ) ?? AutomationDefaults.LogLines);
+                    if (arguments.ContainsKey(LineRegexParameter))
+                    {
+                        if (!OutputRegex.TryCreate(Pattern(LineRegexParameter), cancellationToken, out var filter, out var filterError))
+                        {
+                            return CatalogTools.Result(filterError, true);
+                        }
+
+                        var retained = runtime.ReadRetainedLog(id);
+                        return retained is null ? CatalogTools.Result(AutomationMessages.ManagedAppNotFound, true) :
+                            filter.Filter(retained, maxLines) is { } filteredLog
+                                ? CatalogTools.Result(JsonSerializer.Serialize(filteredLog, RuntimeJson.Default.LogObservation))
+                                : CatalogTools.Result(OutputRegex.ScanLimitMessage, true);
+                    }
+
+                    var log = runtime.ReadLog(id, maxLines);
                     return log is null
                         ? CatalogTools.Result(AutomationMessages.ManagedAppNotFound, true)
                         : CatalogTools.Result(JsonSerializer.Serialize(log, RuntimeJson.Default.LogObservation));
@@ -122,16 +151,36 @@ internal static class RuntimeTools
                             JsonSerializer.Serialize(LogPathObservation.From(path), RuntimeJson.Default.LogPathObservation)
                         );
                 case GetStepOutputTool:
-                    var page = runtime.ReadOutput(
-                        id,
-                        RequiredString(AutomationParameterNames.StepId),
-                        Number(AfterSequenceParameter, long.MaxValue),
-                        (int)(Number(AutomationParameterNames.Limit, OutputReadLimits.MaxStepLines, OutputReadLimits.MinLines) ??
-                              OutputReadLimits.DefaultStepLines)
-                    );
+                    var stepId = RequiredString(AutomationParameterNames.StepId);
+                    var after = Number(AfterSequenceParameter, long.MaxValue);
+                    var limit = (int)(Number(AutomationParameterNames.Limit, OutputReadLimits.MaxStepLines, OutputReadLimits.MinLines)
+                                      ?? OutputReadLimits.DefaultStepLines);
+                    var through = Number(ThroughSequenceParameter, long.MaxValue);
+                    if (arguments.ContainsKey(LineRegexParameter))
+                    {
+                        if (!OutputRegex.TryCreate(Pattern(LineRegexParameter), cancellationToken, out var filter, out var filterError))
+                        {
+                            return CatalogTools.Result(filterError, true);
+                        }
+
+                        var retained = runtime.ReadRetainedOutput(id, stepId);
+                        return retained is null ? MissingStep() :
+                            filter.Filter(retained, after, through, limit) is { } filteredPage
+                                ? CatalogTools.Result(JsonSerializer.Serialize(filteredPage, ToolJson.Default.FilteredOutputPage))
+                                : CatalogTools.Result(OutputRegex.ScanLimitMessage, true);
+                    }
+
+                    if (through is not null)
+                    {
+                        return CatalogTools.Result("throughSequence requires lineRegex.", true);
+                    }
+
+                    var page = runtime.ReadOutput(id, stepId, after, limit);
                     return page is null
                         ? MissingStep()
                         : CatalogTools.Result(JsonSerializer.Serialize(page, RuntimeJson.Default.OutputPage));
+                case SearchOutputTool:
+                    return SearchOutput();
                 case ClearStepOutputTool:
                     return runtime.ClearOutput(id, RequiredString(AutomationParameterNames.StepId))
                         ? CatalogTools.Result("""{"cleared":true}""")
@@ -179,6 +228,11 @@ internal static class RuntimeTools
                     return CatalogTools.Result("Unknown tool.", true);
             }
         }
+        catch (RegexMatchTimeoutException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return CatalogTools.Result(OutputRegex.ScanLimitMessage, true);
+        }
         catch (ArgumentException exception)
         {
             return CatalogTools.Result(exception.Message, true);
@@ -189,6 +243,51 @@ internal static class RuntimeTools
                value.GetString() is { Length: > 0 } text
                 ? text
                 : throw new ArgumentException($"Supply {name}.");
+
+        string Pattern(string name) =>
+            arguments.TryGetValue(name, out var value) && value.ValueKind == JsonValueKind.String &&
+            value.GetString() is { } pattern
+                ? pattern
+                : throw new ArgumentException($"Supply {name} as a string.");
+
+        CallToolResult SearchOutput()
+        {
+            var existsOnly = arguments.TryGetValue(ExistsOnlyParameter, out var value) && (value.ValueKind switch
+            {
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                _ => throw new ArgumentException($"Supply {ExistsOnlyParameter} as a boolean.")
+            });
+            var maxMatches = (int)(Number(MaxMatchesParameter, OutputRegex.MaxMatches, 1) ?? OutputRegex.MaxMatches);
+            if (!OutputRegex.TryCreate(Pattern(PatternParameter), cancellationToken, out var search, out var error))
+            {
+                return CatalogTools.Result(error, true);
+            }
+
+            OutputRegexSearch result;
+            if (arguments.ContainsKey(AutomationParameterNames.StepId))
+            {
+                var output = runtime.ReadRetainedOutput(id, RequiredString(AutomationParameterNames.StepId));
+                if (output is null)
+                {
+                    return MissingStep();
+                }
+
+                result = search.Search(output.Entries.Select(static line => line.Text), output.Truncated, existsOnly, maxMatches);
+            }
+            else
+            {
+                var log = runtime.ReadRetainedLog(id);
+                if (log is not { Status: WatchingLogStatus })
+                {
+                    return CatalogTools.Result("The watched log is unavailable.", true);
+                }
+
+                result = search.Search(log.Lines, log.Truncated, existsOnly, maxMatches);
+            }
+
+            return CatalogTools.Result(JsonSerializer.Serialize(result, ToolJson.Default.OutputRegexSearch));
+        }
 
         long? Number(string name, long maximum, long minimum = 0)
         {
@@ -257,4 +356,6 @@ internal sealed record WaitObservation(WaitOutcome Outcome, RunSnapshot Snapshot
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, UseStringEnumConverter = true)]
 [JsonSerializable(typeof(ToolActionObservation))]
 [JsonSerializable(typeof(WaitObservation))]
+[JsonSerializable(typeof(FilteredOutputPage))]
+[JsonSerializable(typeof(OutputRegexSearch))]
 internal partial class ToolJson : JsonSerializerContext;

@@ -173,6 +173,84 @@ public sealed class RuntimeHttpTests
             var buildElapsed = Assert.IsType<DateTimeOffset>(buildStep.FinishedAt) -
                                Assert.IsType<DateTimeOffset>(buildStep.StartedAt);
             Assert.Equal($"Elapsed time: {buildElapsed.Minutes}:{buildElapsed.Seconds:00}", buildEntries[1].GetProperty("text").GetString());
+            using var tools = await CallMcpAsync(
+                """{"jsonrpc":"2.0","id":12,"method":"tools/list"}""",
+                listTools: true
+            );
+            var published = tools.RootElement.GetProperty("tools").EnumerateArray()
+                .ToDictionary(static tool => tool.GetProperty("name").GetString()!);
+            foreach (var (name, parameter) in new[]
+                     {
+                         ("get_step_output", "lineRegex"), ("get_log_output", "lineRegex"), ("search_output", "pattern")
+                     })
+            {
+                var schema = published[name].GetProperty("inputSchema").GetProperty("properties").GetProperty(parameter);
+                Assert.Equal("string", schema.GetProperty("type").GetString());
+                Assert.Equal(
+                    "Uses standard .NET regex syntax with RegexOptions.NonBacktracking. Lookaround and backreferences are unsupported. Invalid or unsupported patterns return a tool error.",
+                    schema.GetProperty("description").GetString()
+                );
+            }
+
+            using var filtered = await CallMcpAsync(
+                """
+                {"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"get_step_output","arguments":{"id":"alias","stepId":"folder:build","lineRegex":"[ae]","limit":1}}}
+                """
+            );
+            var filteredPage = filtered.RootElement;
+            var filteredEntry = Assert.Single(filteredPage.GetProperty("entries").EnumerateArray());
+            Assert.Equal(buildEntries[0].GetProperty("sequence").GetInt64(), filteredEntry.GetProperty("sequence").GetInt64());
+            var cursor = filteredPage.GetProperty("nextAfterSequence").GetInt64();
+            Assert.Equal(filteredEntry.GetProperty("sequence").GetInt64(), cursor);
+            var endpoint = filteredPage.GetProperty("newestSequence").GetInt64();
+            using var continued = await CallMcpAsync(
+                FormattableString.Invariant(
+                    $$"""{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"get_step_output","arguments":{"id":"alias","stepId":"folder:build","lineRegex":"[ae]","afterSequence":{{cursor}},"throughSequence":{{endpoint}} } } }"""
+                )
+            );
+            Assert.Equal(
+                endpoint,
+                Assert.Single(continued.RootElement.GetProperty("entries").EnumerateArray()).GetProperty("sequence").GetInt64()
+            );
+            Assert.Equal(JsonValueKind.Null, continued.RootElement.GetProperty("nextAfterSequence").ValueKind);
+
+            using var search = await CallMcpAsync(
+                """
+                {"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"search_output","arguments":{"id":"alias","stepId":"folder:build","pattern":"complete\nElapsed"}}}
+                """
+            );
+            Assert.True(search.RootElement.GetProperty("found").GetBoolean());
+            Assert.True(search.RootElement.GetProperty("complete").GetBoolean());
+            var match = Assert.Single(search.RootElement.GetProperty("matches").EnumerateArray());
+            Assert.Equal(6, match.GetProperty("index").GetInt32());
+            Assert.Equal("complete\nElapsed", match.GetProperty("excerpt").GetString());
+
+            using var exists = await CallMcpAsync(
+                """
+                {"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"search_output","arguments":{"id":"alias","stepId":"folder:build","pattern":"complete","existsOnly":true}}}
+                """
+            );
+            Assert.True(exists.RootElement.GetProperty("found").GetBoolean());
+            Assert.True(exists.RootElement.GetProperty("complete").GetBoolean());
+            Assert.Empty(exists.RootElement.GetProperty("matches").EnumerateArray());
+
+            using var limited = await CallMcpAsync(
+                """
+                {"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"search_output","arguments":{"id":"alias","stepId":"folder:build","pattern":"[ae]","maxMatches":1}}}
+                """
+            );
+            Assert.True(limited.RootElement.GetProperty("found").GetBoolean());
+            Assert.False(limited.RootElement.GetProperty("complete").GetBoolean());
+            Assert.Single(limited.RootElement.GetProperty("matches").EnumerateArray());
+
+            using var unsupported = await CallMcpAsync(
+                """
+                {"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"get_step_output","arguments":{"id":"alias","stepId":"folder:build","lineRegex":"(?=build)"}}}
+                """,
+                expectedError: true
+            );
+            Assert.Equal("The regex pattern is unsupported in .NET non-backtracking mode.", unsupported.RootElement.GetString());
+
             using var cleared = await CallMcpAsync(
                 """
                 {"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"clear_step_output","arguments":{"id":"alias","stepId":"folder:build"}}}
@@ -427,7 +505,7 @@ public sealed class RuntimeHttpTests
                 }
             }
 
-            async Task<JsonDocument> CallMcpAsync(string body, bool expectedError = false)
+            async Task<JsonDocument> CallMcpAsync(string body, bool expectedError = false, bool listTools = false)
             {
                 using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
                 {
@@ -444,6 +522,11 @@ public sealed class RuntimeHttpTests
 
                 using var envelope = JsonDocument.Parse(text);
                 var result = envelope.RootElement.GetProperty("result");
+                if (listTools)
+                {
+                    return JsonDocument.Parse(result.GetRawText());
+                }
+
                 var content = result.GetProperty("content")[0].GetProperty("text").GetString()!;
                 if (expectedError)
                 {
