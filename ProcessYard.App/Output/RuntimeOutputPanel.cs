@@ -2,6 +2,8 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -21,6 +23,9 @@ internal sealed class RuntimeOutputPanel : UserControl
     private const string RunningStatusClass = "running";
     private const int RefreshIntervalMilliseconds = 250;
     private const double OutputLineHeight = 18;
+    private const int LinesPerChunk = 32;
+    private const double OutputHorizontalPadding = 12;
+    private const double OutputVerticalPadding = 9;
     private const string StdoutLabel = "[Stdout] ";
     private const string ManagerLabel = "[Manager] ";
     private static readonly IBrush OutputBackground = new SolidColorBrush(Color.Parse("#101824"));
@@ -44,17 +49,15 @@ internal sealed class RuntimeOutputPanel : UserControl
         TextWrapping = TextWrapping.Wrap, Foreground = ManagerForeground, Margin = new Thickness(12, 8, 12, 0)
     };
 
-    private readonly SelectableTextBlock _text = new()
+    private readonly ItemsControl _chunks = new()
     {
-        FontFamily = FontFamily.Parse("Consolas"),
-        LineHeight = OutputLineHeight,
-        TextWrapping = TextWrapping.NoWrap,
-        Foreground = OutputForeground,
-        SelectionBrush = OutputSelection,
-        SelectionForegroundBrush = Brushes.White,
-        Margin = new Thickness(12, 9)
+        ItemsPanel = new FuncTemplate<Panel?>(static () => new VirtualizingStackPanel()),
+        Margin = new Thickness(OutputHorizontalPadding, OutputVerticalPadding)
     };
-
+    private readonly ToggleButton _selectText = new() { Content = "Select across lines" };
+    private readonly Button _copySelected = new() { Content = "Copy selected", IsEnabled = false };
+    private SelectableTextBlock? _selection;
+    private readonly Grid _outputContent;
     private readonly ScrollViewer _scroll;
     private readonly ComboBox _source = new();
 
@@ -83,7 +86,10 @@ internal sealed class RuntimeOutputPanel : UserControl
     private DateTimeOffset? _observedRunStart;
     private (string Id, DateTimeOffset StartedAt)? _observedStepStart;
     private bool _displayedConsole;
-    private long? _displayedRevision;
+    private Source? _displayedSource;
+    private OutputPage? _displayedPage;
+    private LogObservation? _displayedLog;
+    private (bool Stdout, bool Stderr, bool Manager) _displayedFilters;
     private OutputAnchorLine[] _displayedLines = [];
     private int _renderVersion;
 
@@ -132,13 +138,19 @@ internal sealed class RuntimeOutputPanel : UserControl
                 )
             }
         };
+        this._outputContent = new Grid { Children = { this._chunks } };
         this._scroll = new()
         {
-            Content = this._text,
+            Content = this._outputContent,
             Background = OutputBackground,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
         };
+        this._chunks.ItemTemplate = new FuncDataTemplate<OutputChunk>(
+            (chunk, _) => chunk is null ? null : this.CreateText(chunk),
+            supportsRecycling: false
+        );
 
+        Avalonia.Automation.AutomationProperties.SetName(this._scroll, "Runtime output");
         Avalonia.Automation.AutomationProperties.SetName(this._source, "Console output source");
         DesktopApp.SetCommandHint(
             this._source,
@@ -215,6 +227,7 @@ internal sealed class RuntimeOutputPanel : UserControl
         async Task SelectOutputAsync()
         {
             this._explicitSource |= !this._selectingDefault;
+            this._selectText.IsChecked = false;
             this.SetFollowing(true);
             await this.RefreshAsync(scrollToTail: true);
         }
@@ -246,23 +259,15 @@ internal sealed class RuntimeOutputPanel : UserControl
                 }
             }
         };
-        var copySelected = new Button { Content = "Copy selected", IsEnabled = false };
         var copyAll = new Button { Content = "Copy all" };
-        DesktopApp.SetCommandHint(copySelected, "Select output text before copying.");
+        DesktopApp.SetCommandHint(this._copySelected, "Select output text before copying.");
         DesktopApp.SetCommandHint(copyAll, "Copy all displayed output to the clipboard.");
-        this._text.PropertyChanged += (_, args) =>
+        DesktopApp.SetCommandHint(this._selectText, "Select a continuous range anywhere in the displayed output.");
+        this._selectText.IsCheckedChanged += (_, _) =>
         {
-            if (args.Property == SelectableTextBlock.SelectionStartProperty ||
-                args.Property == SelectableTextBlock.SelectionEndProperty)
-            {
-                copySelected.IsEnabled = this._text.SelectionStart != this._text.SelectionEnd;
-                DesktopApp.SetCommandHint(
-                    copySelected,
-                    copySelected.IsEnabled ? "Copy the selected output to the clipboard." : "Select output text before copying."
-                );
-            }
+            this.UpdateText(this._scroll.Offset);
         };
-        copySelected.Click += async (_, _) => await CopyAsync(this._text.SelectedText);
+        this._copySelected.Click += async (_, _) => await CopyAsync(this._selection?.SelectedText);
         copyAll.Click += async (_, _) => await CopyAsync(
             this._displayedConsole ? AnsiOutputStyle.Strip(OutputText(this._displayedLines)) : OutputText(this._displayedLines)
         );
@@ -277,7 +282,9 @@ internal sealed class RuntimeOutputPanel : UserControl
 
         this._scroll.ScrollChanged += (_, args) =>
         {
-            if (!this._layoutPending && args.OffsetDelta.Y < 0 && args.ExtentDelta.Y == 0)
+            // A layout change can clamp the offset when the scrollable range shrinks.
+            var clampDelta = Math.Min(0, args.ExtentDelta.Y - args.ViewportDelta.Y);
+            if (!this._layoutPending && args.OffsetDelta.Y < clampDelta)
             {
                 this.SetFollowing(false);
             }
@@ -291,7 +298,8 @@ internal sealed class RuntimeOutputPanel : UserControl
             {
                 this._source,
                 this._follow,
-                copySelected,
+                this._selectText,
+                this._copySelected,
                 copyAll,
                 this._clear
             }
@@ -299,7 +307,7 @@ internal sealed class RuntimeOutputPanel : UserControl
         this._filters.Children.Add(this._stdout);
         this._filters.Children.Add(this._stderr);
         this._filters.Children.Add(this._manager);
-        foreach (var button in new[] { this._follow, copySelected, copyAll, this._clear })
+        foreach (var button in new[] { this._follow, this._copySelected, copyAll, this._clear })
         {
             button.Classes.Add("command");
         }
@@ -518,12 +526,28 @@ internal sealed class RuntimeOutputPanel : UserControl
         var console = source.IsRuntime || source.StepId is not null;
         this._filters.IsVisible = console;
         this._clear.IsVisible = source.StepId is not null;
+        var filters = (this._stdout.IsChecked == true, this._stderr.IsChecked == true, this._manager.IsChecked == true);
+        if (!scrollToTail && ReferenceEquals(source, this._displayedSource))
+        {
+            if (source.StepId is not null && filters == this._displayedFilters && SamePage(view.Output, this._displayedPage))
+            {
+                return;
+            }
+
+            if (!console && SameLog(view.Log, this._displayedLog))
+            {
+                return;
+            }
+        }
+
+        this._displayedSource = source;
+        this._displayedFilters = filters;
+        this._displayedPage = view.Output;
+        this._displayedLog = view.Log;
         OutputAnchorLine[] lines;
-        long? revision;
         if (source.StepId is not null)
         {
             var page = view.Output;
-            revision = page?.NewestSequence;
             this._metadata.Text = page is { Truncated: true } ? "Earlier output was evicted." : "";
             lines = page is null
                 ? []
@@ -543,7 +567,6 @@ internal sealed class RuntimeOutputPanel : UserControl
         }
         else if (source.IsRuntime)
         {
-            revision = null;
             this._metadata.Text = "";
             lines = this._manager.IsChecked == true && snapshot is { State: ProcessState.Failed, Failure: { } runtimeFailure }
                 ? [new OutputAnchorLine($"[Manager] {runtimeFailure}")]
@@ -552,7 +575,6 @@ internal sealed class RuntimeOutputPanel : UserControl
         else
         {
             var log = view.Log;
-            revision = log?.Revision;
             this._metadata.Text = log is null
                 ? "Log unavailable"
                 : string.Join(
@@ -564,8 +586,7 @@ internal sealed class RuntimeOutputPanel : UserControl
             lines = log is null ? [] : log.Lines.Select(static line => new OutputAnchorLine(line)).ToArray();
         }
 
-        if (this._displayedConsole == console && this._displayedRevision == revision &&
-            lines.SequenceEqual(this._displayedLines) && !scrollToTail)
+        if (this._displayedConsole == console && lines.SequenceEqual(this._displayedLines) && !scrollToTail)
         {
             return;
         }
@@ -573,51 +594,66 @@ internal sealed class RuntimeOutputPanel : UserControl
         var offset = this._scroll.Offset;
         if (!this._following && this._displayedLines.Length > 0)
         {
-            var previousIndex = Math.Clamp((int)(offset.Y / OutputLineHeight), 0, this._displayedLines.Length - 1);
+            var lineOffset = Math.Max(0, offset.Y - OutputVerticalPadding);
+            var previousIndex = Math.Clamp((int)(lineOffset / OutputLineHeight), 0, this._displayedLines.Length - 1);
             var index = OutputAnchor.Find(this._displayedLines[previousIndex], previousIndex, lines);
-            offset = new(offset.X, index * OutputLineHeight + offset.Y % OutputLineHeight);
+            if (index != previousIndex)
+            {
+                offset = new(offset.X, OutputVerticalPadding + index * OutputLineHeight + lineOffset % OutputLineHeight);
+            }
         }
 
         this._displayedConsole = console;
-        this._displayedRevision = revision;
         this._displayedLines = lines;
+        this.UpdateText(offset);
+    }
+
+    private void UpdateText(Vector offset)
+    {
         this._layoutPending = true;
         var version = ++this._renderVersion;
-        if (console && lines.Any(static line => !line.Text.StartsWith(StdoutLabel, StringComparison.Ordinal) ||
-                                                AnsiOutputStyle.HasTerminalSequence(line.Text)
-            ))
+        this.SetSelection(null);
+        if (this._outputContent.Children.Count > 1)
         {
-            this._text.Text = null;
-            var inlines = this._text.Inlines!;
-            inlines.Clear();
-            var stdout = new AnsiOutputStyle(OutputForeground);
-            var stderr = new AnsiOutputStyle(ErrorForeground);
-            for (var index = 0; index < lines.Length; index++)
-            {
-                if (index > 0)
-                {
-                    inlines.Add(new LineBreak());
-                }
+            this._outputContent.Children.RemoveAt(1);
+        }
 
-                var line = lines[index].Text;
-                if (line.StartsWith(ManagerLabel, StringComparison.Ordinal))
-                {
-                    inlines.Add(
-                        new Run(AnsiOutputStyle.Strip(line)) { Foreground = ManagerForeground, FontWeight = FontWeight.Bold }
-                    );
-                    continue;
-                }
-
-                var isError = line.StartsWith(ErrorLabel, StringComparison.Ordinal);
-                var prefixLength = (isError ? ErrorLabel : StdoutLabel).Length;
-                inlines.Add(new Run(line[..prefixLength]) { Foreground = isError ? ErrorForeground : OutputForeground });
-                (isError ? stderr : stdout).Append(inlines, line[prefixLength..]);
-            }
+        var lines = this._displayedLines;
+        var stdout = this._displayedConsole ? new AnsiOutputStyle(OutputForeground) : null;
+        var stderr = this._displayedConsole ? new AnsiOutputStyle(ErrorForeground) : null;
+        if (lines.Length == 0 || this._selectText.IsChecked == true)
+        {
+            var text = this.CreateText(new(lines, 0, lines.Length, stdout, stderr));
+            text.Margin = this._chunks.Margin;
+            this._chunks.ItemsSource = null;
+            this._chunks.IsVisible = false;
+            this._outputContent.Children.Add(text);
         }
         else
         {
-            this._text.Inlines?.Clear();
-            this._text.Text = OutputText(lines);
+            var chunks = new List<OutputChunk>();
+            for (var start = 0; start < lines.Length; start += LinesPerChunk)
+            {
+                var count = Math.Min(LinesPerChunk, lines.Length - start);
+                chunks.Add(new(lines, start, count, stdout?.Copy(), stderr?.Copy()));
+                if (stdout is null || stderr is null || start + count == lines.Length)
+                {
+                    continue;
+                }
+
+                // Carry terminal styles across chunks without creating inlines for hidden text.
+                for (var index = start; index < start + count; index++)
+                {
+                    var line = lines[index].Text;
+                    if (!line.StartsWith(ManagerLabel, StringComparison.Ordinal) && AnsiOutputStyle.HasTerminalSequence(line))
+                    {
+                        (line.StartsWith(ErrorLabel, StringComparison.Ordinal) ? stderr : stdout).Append(null, line);
+                    }
+                }
+            }
+
+            this._chunks.ItemsSource = chunks;
+            this._chunks.IsVisible = true;
         }
 
         Dispatcher.UIThread.Post(
@@ -642,6 +678,110 @@ internal sealed class RuntimeOutputPanel : UserControl
             DispatcherPriority.Loaded
         );
     }
+
+    private SelectableTextBlock CreateText(OutputChunk chunk)
+    {
+        var text = new SelectableTextBlock
+        {
+            FontFamily = FontFamily.Parse("Consolas"),
+            LineHeight = OutputLineHeight,
+            TextWrapping = TextWrapping.NoWrap,
+            Foreground = OutputForeground,
+            SelectionBrush = OutputSelection,
+            SelectionForegroundBrush = Brushes.White
+        };
+        if (chunk.Count == 0)
+        {
+            text.Text = "No output.";
+        }
+        else if (chunk.Stdout is null || chunk.Stderr is null ||
+                 chunk.Stdout.IsDefault && chunk.Lines.Skip(chunk.Start).Take(chunk.Count).All(
+                     static line => line.Text.StartsWith(StdoutLabel, StringComparison.Ordinal) &&
+                                    !AnsiOutputStyle.HasTerminalSequence(line.Text)))
+        {
+            text.Text = string.Join(
+                Environment.NewLine,
+                chunk.Lines.Skip(chunk.Start).Take(chunk.Count).Select(static line => line.Text)
+            );
+        }
+        else
+        {
+            var stdout = chunk.Stdout.Copy();
+            var stderr = chunk.Stderr.Copy();
+            var inlines = text.Inlines!;
+            for (var index = chunk.Start; index < chunk.Start + chunk.Count; index++)
+            {
+                if (index != chunk.Start)
+                {
+                    inlines.Add(new LineBreak());
+                }
+
+                var line = chunk.Lines[index].Text;
+                if (line.StartsWith(ManagerLabel, StringComparison.Ordinal))
+                {
+                    inlines.Add(new Run(AnsiOutputStyle.Strip(line)) { Foreground = ManagerForeground, FontWeight = FontWeight.Bold });
+                    continue;
+                }
+
+                var isError = line.StartsWith(ErrorLabel, StringComparison.Ordinal);
+                var prefixLength = (isError ? ErrorLabel : StdoutLabel).Length;
+                inlines.Add(new Run(line[..prefixLength]) { Foreground = isError ? ErrorForeground : OutputForeground });
+                (isError ? stderr : stdout).Append(inlines, line[prefixLength..]);
+            }
+        }
+
+        text.PropertyChanged += (_, args) =>
+        {
+            if (args.Property == SelectableTextBlock.SelectionStartProperty ||
+                args.Property == SelectableTextBlock.SelectionEndProperty)
+            {
+                if (text.SelectionStart != text.SelectionEnd)
+                {
+                    this.SetSelection(text);
+                }
+                else if (ReferenceEquals(this._selection, text))
+                {
+                    this.SetSelection(null);
+                }
+            }
+        };
+        text.DetachedFromVisualTree += (_, _) =>
+        {
+            if (ReferenceEquals(this._selection, text))
+            {
+                this.SetSelection(null);
+            }
+        };
+        return text;
+    }
+
+    private void SetSelection(SelectableTextBlock? selection)
+    {
+        var previous = this._selection;
+        this._selection = selection;
+        if (previous is not null && !ReferenceEquals(previous, selection))
+        {
+            previous.ClearSelection();
+        }
+
+        this._copySelected.IsEnabled = selection is not null;
+        DesktopApp.SetCommandHint(
+            this._copySelected,
+            selection is null ? "Select output text before copying." : "Copy the selected output to the clipboard."
+        );
+    }
+
+    private static bool SamePage(OutputPage? page, OutputPage? previous)
+        => ReferenceEquals(page, previous) ||
+           page is not null && previous is not null && page.NewestSequence == previous.NewestSequence &&
+           page.OldestSequence == previous.OldestSequence && page.Truncated == previous.Truncated &&
+           page.Entries.AsSpan().SequenceEqual(previous.Entries.AsSpan());
+
+    private static bool SameLog(LogObservation? log, LogObservation? previous)
+        => ReferenceEquals(log, previous) ||
+           log is not null && previous is not null && log.Revision == previous.Revision &&
+           log.Status == previous.Status && log.Path == previous.Path && log.Truncated == previous.Truncated &&
+           log.Lines.AsSpan().SequenceEqual(previous.Lines.AsSpan());
 
     private static string OutputText(OutputAnchorLine[] lines) => lines.Length == 0
         ? "No output."
@@ -668,4 +808,7 @@ internal sealed class RuntimeOutputPanel : UserControl
     {
         public override string ToString() => this.Label;
     }
+
+    private sealed record OutputChunk(
+        OutputAnchorLine[] Lines, int Start, int Count, AnsiOutputStyle? Stdout, AnsiOutputStyle? Stderr);
 }

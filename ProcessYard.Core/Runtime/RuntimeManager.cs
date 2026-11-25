@@ -55,7 +55,9 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         }
 
         var observation = this.ReadRetainedLog(id);
-        return observation is null ? null : observation with { Lines = observation.Lines.TakeLast(maxLines).ToImmutableArray() };
+        return observation is null || observation.Lines.Length <= maxLines
+            ? observation
+            : observation with { Lines = observation.Lines[^maxLines..] };
     }
 
     public LogObservation? ReadRetainedLog(string id)

@@ -21,11 +21,13 @@ internal sealed class OutputBuffer(string targetId, string stepId, int lineLimit
     private long _characters;
     private long _sequence;
     private bool _truncated;
+    private (int? Limit, OutputPage Page)? _tail;
 
     public void Append(OutputStream stream, string text, DateTimeOffset timestamp)
     {
         lock (this._gate)
         {
+            this._tail = null;
             this._lines.Enqueue(
                 new(
                     ++this._sequence,
@@ -54,15 +56,26 @@ internal sealed class OutputBuffer(string targetId, string stepId, int lineLimit
 
         lock (this._gate)
         {
+            if (after is null && this._tail is { } tail && tail.Limit == limit)
+            {
+                return tail.Page;
+            }
+
             var entries = limit is not { } count ? this._lines.AsEnumerable() : after is { } cursor
                 ? this._lines.Where(line => line.Sequence > cursor).Take(count)
                 : this._lines.Skip(Math.Max(0, this._lines.Count - count));
-            return new(
+            var page = new OutputPage(
                 entries.ToImmutableArray(),
                 this._lines.FirstOrDefault()?.Sequence,
                 this._lines.LastOrDefault()?.Sequence,
                 this._truncated
             );
+            if (after is null)
+            {
+                this._tail = (limit, page);
+            }
+
+            return page;
         }
     }
 
@@ -71,6 +84,7 @@ internal sealed class OutputBuffer(string targetId, string stepId, int lineLimit
         lock (this._gate)
         {
             this._lines.Clear();
+            this._tail = null;
             this._characters = 0;
             this._truncated = false;
         }

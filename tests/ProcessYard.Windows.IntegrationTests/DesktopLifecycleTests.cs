@@ -3,6 +3,7 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -86,7 +87,7 @@ public sealed class DesktopLifecycleTests
                                     directory.FullName,
                                     "*.log",
                                     PollingSeconds: 0,
-                                    RetainedLines: 50,
+                                    RetainedLines: 500,
                                     Primary: true
                                 )
                             )
@@ -211,11 +212,7 @@ public sealed class DesktopLifecycleTests
 
                         var output = Assert.Single(window.GetVisualDescendants().OfType<RuntimeOutputPanel>());
                         var tabs = Assert.Single(output.GetVisualDescendants().OfType<TabControl>());
-                        var scroll = Assert.Single(
-                            output.GetVisualDescendants().OfType<ScrollViewer>(),
-                            static viewer => viewer.Content is SelectableTextBlock
-                        );
-                        var text = Assert.IsType<SelectableTextBlock>(scroll.Content);
+                        var scroll = OutputScroll();
                         Assert.Equal(Color.Parse("#101824"), Assert.IsAssignableFrom<ISolidColorBrush>(scroll.Background).Color);
                         var appearance = Assert.Single(
                             tray.Menu!.Items.OfType<NativeMenuItem>(),
@@ -238,9 +235,19 @@ public sealed class DesktopLifecycleTests
 
                         await WaitUntilAsync(
                             () => tabs.SelectedIndex == 1 &&
-                                  text.Text == string.Join(Environment.NewLine, LogLines("original")) && AtTail(),
+                                  RealizesLogLine("original last") && AtTail(),
                             deadline.Token
                         );
+                        Assert.False(RealizesLogLine("original first"));
+                        scroll.Offset = default;
+                        await WaitUntilAsync(
+                            () => RealizesLogLine("original first") && output.GetVisualDescendants().OfType<Button>()
+                                .Any(static button => Equals(button.Content, "Resume follow")),
+                            deadline.Token
+                        );
+                        Assert.False(RealizesLogLine("original last"));
+                        Click(window, "Resume follow");
+                        await WaitUntilAsync(() => AtTail() && RealizesLogLine("original last"), deadline.Token);
                         var metadata = Assert.Single(
                             output.GetVisualDescendants().OfType<SelectableTextBlock>(),
                             note => string.Equals(note.Text, $"watching · {originalLog}", StringComparison.OrdinalIgnoreCase)
@@ -257,13 +264,38 @@ public sealed class DesktopLifecycleTests
                         var rotatedLog = Path.Combine(directory.FullName, "rotated.log");
                         await File.WriteAllLinesAsync(rotatedLog, LogLines("rotated"), deadline.Token);
                         await WaitUntilAsync(
-                            () => text.Text == string.Join(Environment.NewLine, LogLines("rotated")),
+                            () => output.GetVisualDescendants().OfType<SelectableTextBlock>()
+                                .Any(note => string.Equals(note.Text, $"watching · {rotatedLog}", StringComparison.OrdinalIgnoreCase)),
                             deadline.Token
                         );
                         await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
                         Assert.Equal(pausedOffset, scroll.Offset.Y, precision: 2);
                         Click(window, "Resume follow");
-                        await WaitUntilAsync(AtTail, deadline.Token);
+                        await WaitUntilAsync(() => AtTail() && RealizesLogLine("rotated last"), deadline.Token);
+                        Assert.False(RealizesLogLine("rotated first"));
+
+                        var selectText = Assert.Single(output.GetVisualDescendants().OfType<ToggleButton>(),
+                            static button => Equals(button.Content, "Select across lines"));
+                        selectText.IsChecked = true;
+                        var fullLog = string.Join(Environment.NewLine, LogLines("rotated"));
+                        await WaitUntilAsync(() => RealizedOutput().Any(block => block.Text == fullLog), deadline.Token);
+                        var selection = Assert.Single(RealizedOutput(), block => block.Text == fullLog);
+                        selection.SelectAll();
+                        Assert.Equal(fullLog, selection.SelectedText);
+                        Assert.True(FindButton(output, "Copy selected").IsEnabled);
+                        selectText.IsChecked = false;
+                        await WaitUntilAsync(() => AtTail() && RealizesLogLine("rotated last"), deadline.Token);
+
+                        bool RealizesLogLine(string line) => RealizedOutput()
+                            .Any(block => block.Text?.Split(Environment.NewLine).Contains(line) == true);
+
+                        IEnumerable<SelectableTextBlock> RealizedOutput()
+                            => scroll.GetVisualDescendants().OfType<SelectableTextBlock>();
+
+                        ScrollViewer OutputScroll() => Assert.Single(
+                            output.GetVisualDescendants().OfType<ScrollViewer>(),
+                            static viewer => Avalonia.Automation.AutomationProperties.GetName(viewer) == "Runtime output"
+                        );
 
                         await session.Catalog.CommitAsync(
                             catalog =>
@@ -285,11 +317,7 @@ public sealed class DesktopLifecycleTests
                         );
                         output = Assert.Single(window.GetVisualDescendants().OfType<RuntimeOutputPanel>());
                         tabs = Assert.Single(output.GetVisualDescendants().OfType<TabControl>());
-                        scroll = Assert.Single(
-                            output.GetVisualDescendants().OfType<ScrollViewer>(),
-                            static viewer => viewer.Content is SelectableTextBlock
-                        );
-                        text = Assert.IsType<SelectableTextBlock>(scroll.Content);
+                        scroll = OutputScroll();
                         var consoleSource = Assert.Single(output.GetVisualDescendants().OfType<ComboBox>());
                         Assert.Equal(
                             ["Prep 1 · Prepare", "Main run · Launch"],
@@ -327,12 +355,11 @@ public sealed class DesktopLifecycleTests
                         const string managerMessage
                             = "[Manager] Graceful console shutdown failed; terminating the owned process tree.";
                         await WaitUntilAsync(
-                            () => text.Inlines?.OfType<Avalonia.Controls.Documents.Run>()
-                                .Any(line => line.Text == managerMessage) == true,
+                            () => ManagerRuns().Any(line => line.Text == managerMessage),
                             deadline.Token
                         );
                         var managerLine = Assert.Single(
-                            text.Inlines!.OfType<Avalonia.Controls.Documents.Run>(),
+                            ManagerRuns(),
                             line => line.Text == managerMessage
                         );
                         Assert.Equal(FontWeight.Bold, managerLine.FontWeight);
@@ -350,7 +377,7 @@ public sealed class DesktopLifecycleTests
                         Assert.Equal(WaitOutcome.Matched, restarted?.Outcome);
                         await WaitUntilAsync(
                             () => consoleSource.SelectedItem?.ToString() == "Main run · Next launch" &&
-                                  text.Text?.StartsWith("[Stdout] ready:", StringComparison.Ordinal) == true,
+                                  RealizedOutput().Any(static text => text.Text?.StartsWith("[Stdout] ready:", StringComparison.Ordinal) == true),
                             deadline.Token
                         );
                         fixture = ReadFixture("next-launch");
@@ -370,6 +397,9 @@ public sealed class DesktopLifecycleTests
 
                         bool AtTail() => scroll.Extent.Height > scroll.Viewport.Height &&
                                          Math.Abs(scroll.Offset.Y - (scroll.Extent.Height - scroll.Viewport.Height)) < 1;
+
+                        IEnumerable<Avalonia.Controls.Documents.Run> ManagerRuns()
+                            => RealizedOutput().SelectMany(static text => text.Inlines?.OfType<Avalonia.Controls.Documents.Run>() ?? []);
                     }
                     catch (Exception exception)
                     {
@@ -401,7 +431,7 @@ public sealed class DesktopLifecycleTests
 
     private static string[] LogLines(string generation) =>
     [
-        $"{generation} first", .. Enumerable.Repeat("repeated log line", 48), $"{generation} last"
+        $"{generation} first", .. Enumerable.Repeat("repeated log line", 498), $"{generation} last"
     ];
 
     private static async Task VerifyDeleteNavigationAsync(

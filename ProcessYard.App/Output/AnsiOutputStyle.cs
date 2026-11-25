@@ -21,11 +21,16 @@ internal sealed partial class AnsiOutputStyle(IBrush defaultForeground)
     private bool _italic;
     private bool _underlined;
 
+    internal bool IsDefault => this._foreground is null && this._background is null &&
+                               !this._bold && !this._dim && !this._italic && !this._underlined;
+
     internal static string Strip(string text) => TerminalSequence().Replace(text, "");
 
     internal static bool HasTerminalSequence(string text) => TerminalSequence().IsMatch(text);
 
-    internal void Append(InlineCollection inlines, string text)
+    internal AnsiOutputStyle Copy() => (AnsiOutputStyle)this.MemberwiseClone();
+
+    internal void Append(InlineCollection? inlines, string text)
     {
         var start = 0;
         foreach (Match match in TerminalSequence().Matches(text))
@@ -43,7 +48,7 @@ internal sealed partial class AnsiOutputStyle(IBrush defaultForeground)
 
         void AddRun(int from, int to)
         {
-            if (from < to)
+            if (inlines is not null && from < to)
             {
                 inlines.Add(
                     new Run(text[from..to])
