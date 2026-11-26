@@ -11,7 +11,10 @@ internal sealed record DesktopPreferences(
     int? X = null,
     int? Y = null,
     double NavigationWidth = 320,
-    bool Maximized = false)
+    bool Maximized = false,
+    string? MonitorId = null,
+    int? MonitorOffsetX = null,
+    int? MonitorOffsetY = null)
 {
     internal const string FileName = "desktop.json";
     private const double MaxWindowDimension = 8192;

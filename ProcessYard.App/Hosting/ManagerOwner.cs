@@ -10,11 +10,14 @@ internal sealed class ManagerOwner(
     ManagerSession session,
     WebApplication? automation,
     McpInteractionLog? interactions,
+    McpServerStatus mcpStatus,
     ILoggerFactory? logging = null) : IAsyncDisposable
 {
     private Task? _disposal;
 
     internal McpInteractionLog? Interactions { get; } = interactions;
+
+    internal McpServerStatus McpStatus { get; } = mcpStatus;
 
     internal CatalogStore Catalog => session.Catalog;
 

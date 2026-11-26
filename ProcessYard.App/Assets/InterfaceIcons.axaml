@@ -142,9 +142,9 @@
             </ControlTemplate>
         </Setter>
     </ControlTheme>
-    <StreamGeometry x:Key="FolderExclusionMark">M9 13.5H15</StreamGeometry>
+    <StreamGeometry x:Key="FolderFileMark">M9 10H13L15 12V17H9Z M13 10V12H15</StreamGeometry>
     <ControlTheme x:Key="FolderIcon" TargetType="ContentControl">
-        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Foreground" Value="{DynamicResource YardMuted}" />
         <Setter Property="Template">
             <ControlTemplate>
                 <Viewbox Width="18" Height="18" IsHitTestVisible="False">
@@ -163,14 +163,7 @@
         </Setter>
     </ControlTheme>
     <ControlTheme x:Key="LinkedFolderIcon" TargetType="ContentControl" BasedOn="{StaticResource FolderIcon}">
-        <Setter Property="Foreground" Value="Black" />
-    </ControlTheme>
-    <ControlTheme x:Key="ExcludedFolderIcon" TargetType="ContentControl" BasedOn="{StaticResource FolderIcon}">
-        <Setter Property="Content" Value="{StaticResource FolderExclusionMark}" />
-    </ControlTheme>
-    <ControlTheme x:Key="ExcludedLinkedFolderIcon" TargetType="ContentControl"
-                  BasedOn="{StaticResource LinkedFolderIcon}">
-        <Setter Property="Content" Value="{StaticResource FolderExclusionMark}" />
+        <Setter Property="Content" Value="{StaticResource FolderFileMark}" />
     </ControlTheme>
     <ControlTheme x:Key="LinkIcon" TargetType="ContentControl">
         <Setter Property="Template">
@@ -214,6 +207,58 @@
                         <Path Data="M12 4V5 M12 11.5V12.5 M12 19V20" Stroke="{TemplateBinding Foreground}"
                               StrokeThickness="2"
                               StrokeLineCap="Round" StrokeJoin="Round" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="CompactMoreIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Ellipse Canvas.Left="10" Canvas.Top="3" Width="4" Height="4"
+                                 Fill="{TemplateBinding Foreground}" />
+                        <Ellipse Canvas.Left="10" Canvas.Top="10" Width="4" Height="4"
+                                 Fill="{TemplateBinding Foreground}" />
+                        <Ellipse Canvas.Left="10" Canvas.Top="17" Width="4" Height="4"
+                                 Fill="{TemplateBinding Foreground}" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="ParallelPlacementIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardMuted}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="14" Height="14" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path Data="M6.01221 9C6.11299 11.4506 6.87561 12 9.65202 12H14.348C17.1244 12 17.887 11.4506 17.9878 9 M12 15V12"
+                              Stroke="{TemplateBinding Foreground}"
+                              StrokeThickness="2" StrokeLineCap="Round" />
+                        <Path Data="M3 6 A3 3 0 1 0 9 6 A3 3 0 1 0 3 6 Z M15 6 A3 3 0 1 0 21 6 A3 3 0 1 0 15 6 Z M9 18 A3 3 0 1 0 15 18 A3 3 0 1 0 9 18 Z"
+                              Fill="{TemplateBinding Foreground}" Opacity="0.1" />
+                        <Path Data="M3 6 A3 3 0 1 0 9 6 A3 3 0 1 0 3 6 Z M15 6 A3 3 0 1 0 21 6 A3 3 0 1 0 15 6 Z M9 18 A3 3 0 1 0 15 18 A3 3 0 1 0 9 18 Z"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="ExcludedPlacementIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardMuted}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="14" Height="14" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Ellipse Canvas.Left="3" Canvas.Top="3" Width="18" Height="18"
+                                 Fill="{TemplateBinding Foreground}" Opacity="0.1" />
+                        <Ellipse Canvas.Left="2" Canvas.Top="2" Width="20" Height="20"
+                                 Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                        <Path Data="M9 12H15" Stroke="{TemplateBinding Foreground}"
+                              StrokeThickness="2" StrokeLineCap="Round" />
                     </Canvas>
                 </Viewbox>
             </ControlTemplate>

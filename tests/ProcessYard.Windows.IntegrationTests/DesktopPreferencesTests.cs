@@ -24,7 +24,10 @@ public sealed class DesktopPreferencesTests
                 -100,
                 60,
                 575,
-                true
+                true,
+                MonitorId: "test-monitor",
+                MonitorOffsetX: -20,
+                MonitorOffsetY: 60
             );
             preferences.Save(path);
             Assert.Equal(preferences, DesktopPreferences.Load(path));

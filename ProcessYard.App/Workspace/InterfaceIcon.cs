@@ -21,7 +21,7 @@ internal static class InterfaceIcon
     internal static IDisposable SetIcon(ContentControl icon, string key)
         => icon.Bind(StyledElement.ThemeProperty, new DynamicResourceExtension(key + "Icon"));
 
-    internal static Control Label(string key, string label, bool onAccent = false)
+    internal static Control Label(string key, string label, bool onAccent = false, double? iconSize = null)
     {
         var icon = Create(key);
         if (onAccent)
@@ -29,13 +29,16 @@ internal static class InterfaceIcon
             icon.Bind(ContentControl.ForegroundProperty, new DynamicResourceExtension("YardOnAccent"));
         }
 
-        icon.Margin = new Thickness(0, 0, 7, 0);
-        DockPanel.SetDock(icon, Dock.Left);
+        Control glyph = iconSize is { } size
+            ? new Viewbox { Width = size, Height = size, Child = icon, VerticalAlignment = VerticalAlignment.Center }
+            : icon;
+        glyph.Margin = new Thickness(0, 0, 7, 0);
+        DockPanel.SetDock(glyph, Dock.Left);
         return new DockPanel
         {
             Children =
             {
-                icon,
+                glyph,
                 new TextBlock
                 {
                     Text = label,

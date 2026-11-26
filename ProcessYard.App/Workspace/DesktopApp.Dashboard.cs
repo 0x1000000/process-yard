@@ -2,6 +2,7 @@ using Avalonia;
 using Microsoft.Extensions.Logging;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Controls.Documents;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
@@ -22,6 +23,12 @@ namespace ProcessYard.App.Workspace;
 
 internal sealed partial class DesktopApp
 {
+    private const double TreeActionIconSize = 16;
+    private const double TreeActionPadding = 5;
+    private const double TreeMenuLeftMargin = 6;
+    private const double StartupPrefixMinWidth = 16;
+    private const double CatalogItemIconSize = 24;
+
     private Control BuildDashboard(
         Window window,
         CatalogStore? store,
@@ -318,9 +325,22 @@ internal sealed partial class DesktopApp
 
         string GroupTitle(Group group) => $"{group.Name} ({groupCounts[group.Id].Rows})";
 
+        ((Group Group, Control Prefix)[] Groups, (ManagedApplicationRow Row, Control Prefix)[] Apps)
+            ChildrenWithPrefixes(string? groupId)
+        {
+            var sequence = 0;
+            // Folder startup visits groups before entries.
+            var groups = Groups(groupId)
+                .Select(group => (group, StartupPrefix(group.GroupBehavior, ref sequence))).ToArray();
+            var apps = Entries(groupId)
+                .Select(row => (row, StartupPrefix(row.Occurrence.GroupBehavior, ref sequence))).ToArray();
+            return (groups, apps);
+        }
+
         void AddChildren(StackPanel parent, string? groupId, int depth = 0)
         {
-            foreach (var (entry, target) in Entries(groupId))
+            var (groups, apps) = ChildrenWithPrefixes(groupId);
+            foreach (var ((entry, target), prefix) in apps)
             {
                 var name = target.Name ?? CatalogIds.Local(target.Id);
                 var status = new TextBlock { Classes = { "secondary" }, VerticalAlignment = VerticalAlignment.Center };
@@ -374,12 +394,13 @@ internal sealed partial class DesktopApp
                         entry.Id,
                         name,
                         EntryMenu(entry, target, true),
-                        lifecycleActions: lifecycle.Panel
+                        lifecycleActions: lifecycle.Panel,
+                        prefix: prefix
                     )
                 );
             }
 
-            foreach (var group in Groups(groupId))
+            foreach (var (group, prefix) in groups)
             {
                 if (groupId is null)
                 {
@@ -431,7 +452,8 @@ internal sealed partial class DesktopApp
                         GroupMenu(group),
                         disclosure,
                         true,
-                        FolderActions(group.Id, group.Name)
+                        FolderActions(group.Id, group.Name),
+                        prefix
                     )
                 );
                 parent.Children.Add(children);
@@ -447,6 +469,50 @@ internal sealed partial class DesktopApp
             }
         }
 
+        static Control StartupPrefix(Placement? placement, ref int sequence)
+        {
+            if (placement?.IncludeInFolderActions == false)
+            {
+                return PrefixIcon(
+                    "ExcludedPlacement", "Excluded from folder actions",
+                    "Folder actions skip this item."
+                );
+            }
+
+            if (placement?.AllowParallelStart == true)
+            {
+                return PrefixIcon(
+                    "ParallelPlacement", "Parallel startup",
+                    "This item can start alongside other items in its folder."
+                );
+            }
+
+            var number = (++sequence).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var label = new TextBlock
+            {
+                Text = number,
+                Classes = { "secondary" },
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            return WithHint(label, $"Sequential startup position {number} in this folder.");
+        }
+
+        static Control PrefixIcon(string key, string label, string hint)
+        {
+            var icon = InterfaceIcon.Create(key);
+            icon.HorizontalAlignment = HorizontalAlignment.Center;
+            Avalonia.Automation.AutomationProperties.SetName(icon, label);
+            return WithHint(icon, hint);
+        }
+
+        static Control WithHint(Control prefix, string hint)
+        {
+            var target = new Border { Background = Brushes.Transparent, Child = prefix };
+            DesktopApp.SetCommandHint(target, hint);
+            return target;
+        }
+
         Border CatalogRow(
             object key,
             Button choice,
@@ -456,13 +522,15 @@ internal sealed partial class DesktopApp
             ContextMenu? menu = null,
             Button? disclosure = null,
             bool group = false,
-            Control? lifecycleActions = null)
+            Control? lifecycleActions = null,
+            Control? prefix = null)
         {
             const double disclosureWidth = 26;
             const double indentWidth = 16;
             var content = new Grid
             {
-                ColumnDefinitions = new("26,*,Auto,Auto,Auto"), Margin = new Thickness(4 + depth * indentWidth, 0, 4, 0)
+                ColumnDefinitions = new("26,Auto,*,Auto,Auto,Auto"),
+                Margin = new Thickness(4 + depth * indentWidth, 0, 4, 0)
             };
             if (disclosure is not null)
             {
@@ -470,25 +538,33 @@ internal sealed partial class DesktopApp
                 content.Children.Add(disclosure);
             }
 
-            Grid.SetColumn(choice, 1);
+            content.ColumnDefinitions[1].MinWidth = StartupPrefixMinWidth;
+            if (prefix is not null)
+            {
+                Grid.SetColumn(prefix, 1);
+                content.Children.Add(prefix);
+            }
+
+            Grid.SetColumn(choice, 2);
             content.Children.Add(choice);
             if (lifecycleActions is not null)
             {
-                Grid.SetColumn(lifecycleActions, 2);
+                Grid.SetColumn(lifecycleActions, 3);
                 content.Children.Add(lifecycleActions);
             }
 
             if (menu is not null)
             {
-                var actions = MenuButton($"More actions for {name}", menu, "tree-action");
-                Grid.SetColumn(actions, 3);
+                var actions = MenuButton($"More actions for {name}", menu, compact: true);
+                actions.Margin = new Thickness(TreeMenuLeftMargin, 0, 0, 0);
+                Grid.SetColumn(actions, 4);
                 content.Children.Add(actions);
             }
 
             if (dragDrop is not null && id is not null)
             {
                 var grip = dragDrop.Handle(id, group, name ?? id);
-                Grid.SetColumn(grip, 4);
+                Grid.SetColumn(grip, 5);
                 content.Children.Add(grip);
             }
 
@@ -539,8 +615,6 @@ internal sealed partial class DesktopApp
             Func<Task> stop,
             Func<Task> restart)
         {
-            const double iconSize = 16;
-            const double buttonPadding = 5;
             const double buttonSpacing = 4;
             const string startBrush = "YardPositive";
             const string stopBrush = "YardDanger";
@@ -570,7 +644,7 @@ internal sealed partial class DesktopApp
             {
                 var actionName = $"{label} {name}";
                 var button = Command(actionName, () => countTargets(readAvailability()) > 0 ? execute() : Task.CompletedTask);
-                button.Padding = new Thickness(buttonPadding);
+                button.Padding = new Thickness(TreeActionPadding);
                 var glyph = InterfaceIcon.Create(icon);
                 glyph.Bind(ContentControl.ForegroundProperty, new DynamicResourceExtension(brush));
                 var countLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Classes = { "secondary" } };
@@ -578,7 +652,7 @@ internal sealed partial class DesktopApp
                 {
                     Orientation = Orientation.Horizontal,
                     Spacing = buttonSpacing,
-                    Children = { new Viewbox { Width = iconSize, Height = iconSize, Child = glyph }, countLabel }
+                    Children = { TreeActionIcon(glyph), countLabel }
                 };
                 button.IsVisible = false;
                 Avalonia.Automation.AutomationProperties.SetName(button, actionName);
@@ -600,9 +674,15 @@ internal sealed partial class DesktopApp
         static DockPanel CatalogRowLabel(Control icon, string name, Control status)
         {
             const double iconSpacing = 8;
-            icon.Margin = new Thickness(0, 0, iconSpacing, 0);
-            icon.VerticalAlignment = VerticalAlignment.Center;
-            return new DockPanel { Children = { icon, new CatalogRowSummary(new TextBlock { Text = name }, status) } };
+            var glyph = new Viewbox
+            {
+                Width = CatalogItemIconSize,
+                Height = CatalogItemIconSize,
+                Margin = new Thickness(0, 0, iconSpacing, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = icon
+            };
+            return new DockPanel { Children = { glyph, new CatalogRowSummary(new TextBlock { Text = name }, status) } };
         }
 
         static Button CatalogChoice(Control label, Action choose, string name)
@@ -709,11 +789,13 @@ internal sealed partial class DesktopApp
 
             var overview = new StackPanel { Spacing = 13 };
             var apps = new WrapPanel { ItemSpacing = 10, LineSpacing = 10 };
-            foreach (var (entry, target) in Entries(group?.Id))
+            var (groupRows, appRows) = ChildrenWithPrefixes(group?.Id);
+            foreach (var ((entry, target), prefix) in appRows)
             {
                 var label = InterfaceIcon.Label(
                     entry.TargetId is null ? "Monitor" : "Link",
-                    target.Name ?? CatalogIds.Local(target.Id)
+                    target.Name ?? CatalogIds.Local(target.Id),
+                    iconSize: CatalogItemIconSize
                 );
                 var title = new Button();
                 Avalonia.Automation.AutomationProperties.SetName(title, target.Name ?? CatalogIds.Local(target.Id));
@@ -824,21 +906,20 @@ internal sealed partial class DesktopApp
                         title,
                         label,
                         cardStatus,
-                        MenuButton(
-                            $"More actions for {target.Name ?? CatalogIds.Local(target.Id)}",
-                            EntryMenu(entry, target, true)
-                        ),
+                        prefix,
+                        $"More actions for {target.Name ?? CatalogIds.Local(target.Id)}",
+                        () => EntryMenu(entry, target, true),
                         commands
                     )
                 );
             }
 
             var groups = new WrapPanel { ItemSpacing = 10, LineSpacing = 10 };
-            foreach (var child in Groups(group?.Id))
+            foreach (var (child, prefix) in groupRows)
             {
                 var title = new Button();
                 var groupTitle = GroupTitle(child);
-                var label = InterfaceIcon.Label(GroupIcon(child), groupTitle);
+                var label = InterfaceIcon.Label(GroupIcon(child), groupTitle, iconSize: CatalogItemIconSize);
                 Avalonia.Automation.AutomationProperties.SetName(title, groupTitle);
                 DesktopApp.SetCommandHint(title, $"Show the applications and groups in {child.Name}.");
                 title.Click += (_, _) =>
@@ -847,7 +928,7 @@ internal sealed partial class DesktopApp
                     ShowGroup(child);
                 };
                 groups.Children.Add(
-                    Card(title, label, Counter(child.Id), MenuButton($"More actions for {child.Name}", GroupMenu(child)))
+                    Card(title, label, Counter(child.Id), prefix, $"More actions for {child.Name}", () => GroupMenu(child))
                 );
             }
 
@@ -1484,17 +1565,7 @@ internal sealed partial class DesktopApp
         }
 
         string GroupIcon(Group group)
-        {
-            var linked = store?.GetGroupFile(group.Id)?.RootId == group.Id;
-            var excluded = group.GroupBehavior?.IncludeInFolderActions == false;
-            return (linked, excluded) switch
-            {
-                (false, false) => "Folder",
-                (true, false) => "LinkedFolder",
-                (false, true) => "ExcludedFolder",
-                (true, true) => "ExcludedLinkedFolder"
-            };
-        }
+            => store?.GetGroupFile(group.Id)?.RootId == group.Id ? "LinkedFolder" : "Folder";
 
         async Task CopyToGroupAsync(Entry entry)
         {
@@ -1818,15 +1889,26 @@ internal sealed partial class DesktopApp
         Text = title, Classes = { "page-title" }, TextWrapping = TextWrapping.Wrap
     };
 
-    private static Border Card(Button navigation, Control title, Control status, Button menu, Control? commands = null)
+    private static Border Card(
+        Button navigation, Control title, Control status, Control prefix, string menuLabel, Func<ContextMenu> createMenu,
+        Control? commands = null)
     {
         const double tileWidth = 282;
         const double menuSpace = 42;
         const double commandSpace = 38;
-        title.Margin = new Thickness(0, 0, menuSpace, 0);
+        const double prefixSpacing = 4;
+        prefix.MinWidth = StartupPrefixMinWidth;
+        prefix.Margin = new Thickness(0, 0, prefixSpacing, 0);
+        DockPanel.SetDock(prefix, Dock.Left);
+        var heading = new DockPanel
+        {
+            Margin = new Thickness(0, 0, menuSpace, 0),
+            Children = { prefix, title }
+        };
         navigation.Classes.Add("overview-tile-body");
-        navigation.Content = new StackPanel { Spacing = 10, Children = { title, status } };
+        navigation.Content = new StackPanel { Spacing = 10, Children = { heading, status } };
         navigation.Padding = new Thickness(16, 16, 16, commands is null ? 16 : 16 + commandSpace);
+        var menu = MenuButton(menuLabel, createMenu(), compact: true);
         menu.HorizontalAlignment = HorizontalAlignment.Right;
         menu.VerticalAlignment = VerticalAlignment.Top;
         menu.Margin = new Thickness(0, 8, 8, 0);
@@ -1839,15 +1921,34 @@ internal sealed partial class DesktopApp
             surface.Children.Add(commands);
         }
 
+        var contextMenu = createMenu();
+        contextMenu.Placement = PlacementMode.Pointer;
+        contextMenu.PlacementConstraintAdjustment = PopupPositionerConstraintAdjustment.FlipX |
+                                                    PopupPositionerConstraintAdjustment.FlipY |
+                                                    PopupPositionerConstraintAdjustment.SlideX |
+                                                    PopupPositionerConstraintAdjustment.SlideY;
         return new Border
         {
-            Classes = { "card", "overview-tile" }, Padding = new Thickness(0), Width = tileWidth, Child = surface
+            Classes = { "card", "overview-tile" },
+            Padding = new Thickness(0),
+            Width = tileWidth,
+            Child = surface,
+            ContextMenu = contextMenu
         };
     }
 
-    private static Button MenuButton(string label, ContextMenu menu, string style = "command")
+    private static Viewbox TreeActionIcon(Control icon)
+        => new() { Width = TreeActionIconSize, Height = TreeActionIconSize, Child = icon };
+
+    private static Button MenuButton(string label, ContextMenu menu, bool compact = false)
     {
-        var button = new Button { Content = InterfaceIcon.Create("More"), ContextMenu = menu, Classes = { style } };
+        var icon = InterfaceIcon.Create(compact ? "CompactMore" : "More");
+        var button = new Button { Content = compact ? TreeActionIcon(icon) : icon, ContextMenu = menu, Classes = { "command" } };
+        if (compact)
+        {
+            button.Classes.Add("compact-menu");
+            button.Padding = new Thickness(TreeActionPadding);
+        }
         Avalonia.Automation.AutomationProperties.SetName(button, label);
         DesktopApp.SetCommandHint(button, $"Open {char.ToLowerInvariant(label[0])}{label[1..]}.");
         menu.Placement = PlacementMode.BottomEdgeAlignedRight;

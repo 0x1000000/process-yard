@@ -30,14 +30,27 @@ public sealed class PreparationLockTests
             AssertWaiting(runtime, second.Id, "DATABASE", stepIndex: 1);
             AssertWaiting(runtime, third.Id, "cache", stepIndex: 1);
 
+            var stopBeforeCompletion = runtime.GetFolderActionAvailability(root.Id).Stop;
+            runs.Single(static run => run.Id == "free-step").Finish(0);
+            using var deadline = new CancellationTokenSource(TestTimeout);
+            while (runtime.Get(free.Id)?.ScriptResult != ScriptRunResult.Succeeded)
+            {
+                await Task.Delay(10, deadline.Token);
+            }
+
+            var folderStartPending = !start.IsCompleted;
+            var stopAfterCompletion = runtime.GetFolderActionAvailability(root.Id).Stop;
+
             await runtime.StopAsync(second.Id).WaitAsync(TestTimeout);
             Assert.Equal(ProcessState.Stopped, runtime.Describe(second.Id)!.Steps![1].State);
             (await runner.NextAsync("third-step")).Finish(0);
             await runtime.StopAsync(first.Id).WaitAsync(TestTimeout);
-            runs.Single(static run => run.Id == "free-step").Finish(0);
             var results = await start.WaitAsync(TestTimeout);
             Assert.Equal(new[] { first.Id, second.Id, third.Id, free.Id }, results.Select(static result => result.Work.Target.Id));
             Assert.Equal(new[] { false, false, true, true }, results.Select(static result => result.Result.Succeeded));
+            Assert.Equal(4, stopBeforeCompletion);
+            Assert.True(folderStartPending);
+            Assert.Equal(3, stopAfterCompletion);
         });
     }
 

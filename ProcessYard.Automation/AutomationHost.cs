@@ -25,7 +25,8 @@ public static class AutomationHost
         RuntimeManager? runtime = null,
         Action? shutdown = null,
         McpInteractionLog? interactionLog = null,
-        ILoggerFactory? logging = null)
+        ILoggerFactory? logging = null,
+        Action? countRequest = null)
     {
         if (!ManagerSettingsValidation.TryGetBinding(settings.Binding, out var ip, out var port) || ip is null)
         {
@@ -84,7 +85,8 @@ public static class AutomationHost
                 {
                     context.Items[ToolFailureLogged] = true;
                 }
-            }
+            },
+            countRequest
         );
         var app = builder.Build();
 

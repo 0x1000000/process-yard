@@ -1,9 +1,12 @@
 using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Microsoft.Extensions.Logging;
 using ProcessYard.App.Editors;
+using ProcessYard.App.Hosting;
 using ProcessYard.App.Workspace;
 using ProcessYard.Automation;
 using ProcessYard.Core;
@@ -15,6 +18,10 @@ internal sealed class SettingsPage : WorkspacePage
 {
     private const string AuthorizationHeader = "Authorization";
     private const string BearerScheme = "Bearer";
+    private const int MinimumMcpPort = 1;
+    private const int MaxMcpPortDigits = 5;
+    private const double McpPortInputWidth = 76;
+    private const string InvalidMcpPort = "Enter a whole TCP port number from 1 through 65535.";
 
     internal SettingsPage(
         Control appearance,
@@ -23,13 +30,14 @@ internal sealed class SettingsPage : WorkspacePage
         string defaultCatalogPath,
         Func<ManagerSettings, Task<string?>> saveSettings,
         string? logDirectory = null,
-        ILogger<SettingsPage>? logger = null)
+        ILogger<SettingsPage>? logger = null,
+        McpServerStatus? mcpStatus = null)
     {
         var page = new StackPanel { Spacing = 18 };
-        page.Children.Add(FormCard(appearance));
         var scroller = new ScrollViewer { Content = page };
         if (settings is null)
         {
+            page.Children.Add(FormCard(appearance));
             if (loadError is not null)
             {
                 page.Children.Add(FormCard(new TextBlock { Text = loadError, TextWrapping = Avalonia.Media.TextWrapping.Wrap }));
@@ -39,7 +47,7 @@ internal sealed class SettingsPage : WorkspacePage
             return;
         }
 
-        var catalog = Section("Application storage");
+        var catalog = Section("Application Storage");
         var definition = Field(
             catalog,
             "Catalog file",
@@ -59,32 +67,82 @@ internal sealed class SettingsPage : WorkspacePage
         var fileRow = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, Children = { definition, browse } };
         Grid.SetColumn(browse, 1);
         catalog.Children.Add(fileRow);
-        var automationFields = Section("Local automation");
+        var automationFields = Section("Local automation (MCP)");
         var automation = new CheckBox { Content = "Enable local automation", IsChecked = settings.AutomationEnabled };
         automationFields.Children.Add(FieldLabel.WithHelp(automation, "Allow local clients to connect to the MCP endpoint."));
-        var binding = Field(
-            automationFields,
-            "Automation binding",
-            settings.Binding,
-            "The HTTP loopback address and port for the local MCP endpoint.",
-            required: true
-        );
-        binding.InnerRightContent = new TextBlock
+        var hasBinding = ManagerSettingsValidation.TryGetBinding(settings.Binding, out var address, out var savedPort);
+        var loopback = address ?? IPAddress.Loopback;
+        var port = new TextBox
         {
-            Text = AutomationPaths.Mcp, Margin = new Thickness(8, 0), VerticalAlignment = VerticalAlignment.Center
+            Text = hasBinding ? savedPort.ToString(CultureInfo.InvariantCulture) : "",
+            Width = McpPortInputWidth,
+            MaxLength = MaxMcpPortDigits
         };
+        automationFields.Children.Add(new FieldLabel(
+            port,
+            "MCP TCP port",
+            "The TCP port for the local MCP endpoint. Changes apply after restart.",
+            required: true
+        ));
+        var host = loopback.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{loopback}]" : loopback.ToString();
+        var prefix = $"{Uri.UriSchemeHttp}://{host}:";
+        var endpointPrefix = new TextBlock { Text = prefix, VerticalAlignment = VerticalAlignment.Center };
+        var endpointSuffix = new TextBlock { Text = AutomationPaths.Mcp, VerticalAlignment = VerticalAlignment.Center };
         var copyUrl = ClipboardButton.Create(
             "Copy MCP URL",
             "Copy the MCP endpoint URL.",
-            () => binding.Text?.Trim().TrimEnd('/') + AutomationPaths.Mcp
+            () => TryGetPort(out var number) ? BindingFor(number) + AutomationPaths.Mcp : null
         );
-        copyUrl.IsEnabled = ManagerSettingsValidation.TryGetBinding(settings.Binding, out _, out _);
-        binding.TextChanged += (_, _)
-            => copyUrl.IsEnabled = ManagerSettingsValidation.TryGetBinding(binding.Text?.Trim() ?? "", out _, out _);
-        automationFields.Children.Remove(binding);
-        var bindingRow = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, Children = { binding, copyUrl } };
-        Grid.SetColumn(copyUrl, 1);
-        automationFields.Children.Add(bindingRow);
+        var testPort = new Button { Content = "Test port", VerticalAlignment = VerticalAlignment.Center };
+        var portStatus = new TextBlock
+        {
+            Classes = { "secondary" }, VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis
+        };
+        var portRow = new Grid
+        {
+            ColumnDefinitions = new("Auto,Auto,Auto,Auto,Auto,*"),
+            ColumnSpacing = 8,
+            Children = { endpointPrefix, port, endpointSuffix, copyUrl, testPort, portStatus }
+        };
+        Grid.SetColumn(port, 1);
+        Grid.SetColumn(endpointSuffix, 2);
+        Grid.SetColumn(copyUrl, 3);
+        Grid.SetColumn(testPort, 4);
+        Grid.SetColumn(portStatus, 5);
+        automationFields.Children.Add(portRow);
+        port.TextChanging += (_, _) =>
+        {
+            if (port.Text is { } input && (input.Length > MaxMcpPortDigits || input.Any(static digit => !char.IsAsciiDigit(digit))))
+            {
+                port.Text = new string(input.Where(char.IsAsciiDigit).Take(MaxMcpPortDigits).ToArray());
+            }
+        };
+        port.TextChanged += (_, _) => RefreshPortControls();
+        RefreshPortControls();
+        testPort.Click += (_, _) =>
+        {
+            if (TryGetPort(out var number))
+            {
+                var endpoint = new IPEndPoint(loopback, number);
+                portStatus.Text = mcpStatus is { State: McpListenerState.Listening } &&
+                                  endpoint.Equals(mcpStatus.Endpoint)
+                    ? "In use by ProcessYard"
+                    : TestPort(endpoint);
+            }
+        };
+
+        bool TryGetPort(out int number) =>
+            int.TryParse(port.Text?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out number) &&
+            number is >= MinimumMcpPort and <= IPEndPoint.MaxPort;
+
+        string BindingFor(int number) => prefix + number.ToString(CultureInfo.InvariantCulture);
+
+        void RefreshPortControls()
+        {
+            copyUrl.IsEnabled = testPort.IsEnabled = TryGetPort(out _);
+            portStatus.Text = testPort.IsEnabled ? null : InvalidMcpPort;
+        }
 
         var header = new TextBlock { Text = AuthorizationHeader, VerticalAlignment = VerticalAlignment.Center };
         var copyHeader = ClipboardButton.Create(
@@ -132,15 +190,6 @@ internal sealed class SettingsPage : WorkspacePage
         automationFields.Children.Add(tokenRow);
         automationFields.Children.Add(FieldLabel.WithHelp(reveal, "Show the token on screen while this box is checked."));
 
-        var preparation = Section("Preparation");
-        var lockTimeout = Field(
-            preparation,
-            "Preparation lock timeout",
-            PreparationLockTimeout.Format(settings.PreparationLockTimeoutTenths),
-            "Maximum time a locked preparation may spend waiting and running, in HH:mm:ss.fff.",
-            required: true
-        );
-
         var retention = Section("Output retention");
         var lines = Field(
             retention,
@@ -157,8 +206,11 @@ internal sealed class SettingsPage : WorkspacePage
             required: true
         );
         retention.Children.Add(new TextBlock { Text = "Manager settings apply after restart.", Classes = { "secondary" } });
+
+        page.Children.Add(FormCard(appearance));
+
         var logging = settings.InternalLogging ?? new InternalLoggingSettings();
-        var loggingFields = Section("Internal logging");
+        var loggingFields = Section("Internal Logging");
         var loggingEnabled = new CheckBox { Content = "Enable internal logging", IsChecked = logging.Enabled };
         loggingFields.Children.Add(FieldLabel.WithHelp(loggingEnabled, "Write application diagnostics to rolling files."));
         var minimumLevel = new ComboBox
@@ -198,13 +250,23 @@ internal sealed class SettingsPage : WorkspacePage
                 Classes = { "secondary" }
             }
         );
+
+        var preparation = Section("Preparation");
+        var lockTimeout = Field(
+            preparation,
+            "Preparation lock timeout",
+            PreparationLockTimeout.Format(settings.PreparationLockTimeoutTenths),
+            "Maximum time a locked preparation may spend waiting and running, in HH:mm:ss.fff.",
+            required: true
+        );
+
         var status = new SelectableTextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var save = new Button { Content = "Save", IsDefault = true };
         this.BuildPage("Settings", scroller, save, status, isRootPage: true);
         this.TrackChanges(
             definition,
             automation,
-            binding,
+            port,
             token,
             lines,
             characters,
@@ -213,6 +275,12 @@ internal sealed class SettingsPage : WorkspacePage
         );
         save.Click += async (_, _) =>
         {
+            if (!TryGetPort(out var mcpPort))
+            {
+                status.Text = InvalidMcpPort;
+                return;
+            }
+
             if (!int.TryParse(lines.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var lineLimit) || !int.TryParse(
                     characters.Text,
                     NumberStyles.Integer,
@@ -247,7 +315,7 @@ internal sealed class SettingsPage : WorkspacePage
             var catalogPath = definition.Text?.Trim();
             var candidate = new ManagerSettings(
                 automation.IsChecked == true,
-                binding.Text?.Trim() ?? "",
+                BindingFor(mcpPort),
                 token.Text,
                 lineLimit,
                 characterLimit,
@@ -283,7 +351,7 @@ internal sealed class SettingsPage : WorkspacePage
                     this.TrackChanges(
                         definition,
                         automation,
-                        binding,
+                        port,
                         token,
                         lines,
                         characters,
@@ -320,6 +388,24 @@ internal sealed class SettingsPage : WorkspacePage
             fields.Children.Add(new FieldLabel(input, label, hint, required));
             fields.Children.Add(input);
             return input;
+        }
+    }
+
+    private static string TestPort(IPEndPoint endpoint)
+    {
+        try
+        {
+            using var socket = new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+            socket.ExclusiveAddressUse = true;
+            socket.Bind(endpoint);
+            socket.Listen();
+            return "Available";
+        }
+        catch (SocketException exception) when (McpServerStatus.IsPortError(exception))
+        {
+            return exception.SocketErrorCode == SocketError.AddressAlreadyInUse
+                ? "Port in use"
+                : "Cannot bind to port";
         }
     }
 }

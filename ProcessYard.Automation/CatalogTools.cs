@@ -76,7 +76,8 @@ internal static partial class CatalogTools
         McpInteractionLog? log,
         string credential,
         ILogger? logger,
-        Action markFailureLogged)
+        Action markFailureLogged,
+        Action? countRequest = null)
     {
         Tool[] tools = runtime is null
             ? [ListTool, GetTool, .. GroupTools.CatalogToolsList]
@@ -90,6 +91,15 @@ internal static partial class CatalogTools
         var registeredNames = tools.Select(static tool => tool.Name).ToHashSet(StringComparer.Ordinal);
         services.AddMcpServer()
             .WithHttpTransport(options => options.Stateless = true)
+            .WithMessageFilters(filters => filters.AddIncomingFilter(next => (context, cancellationToken) =>
+                {
+                    if (context.JsonRpcMessage is JsonRpcRequest)
+                    {
+                        countRequest?.Invoke();
+                    }
+
+                    return next(context, cancellationToken);
+                }))
             .WithListToolsHandler((request, _) =>
                 {
                     var start = Stopwatch.GetTimestamp();

@@ -188,6 +188,14 @@
         <Style Selector="Button.command:pressed /template/ ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource YardSelected}" />
         </Style>
+        <Style Selector="Button.command.compact-menu /template/ ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.command.compact-menu:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource YardHover}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource YardStroke}" />
+        </Style>
         <Style
             Selector="Button.nav:pointerover /template/ ContentPresenter, Button.catalog-choice:pointerover /template/ ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource YardHover}" />

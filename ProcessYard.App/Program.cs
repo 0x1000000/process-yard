@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using ProcessYard.App.DebugUi;
 #endif
 using ProcessYard.App.Hosting;
+using ProcessYard.App.Settings;
 using ProcessYard.Automation;
 using ProcessYard.Core;
 using ProcessYard.Core.Runtime;
@@ -17,11 +18,8 @@ internal static class Program
 {
     private const string DesktopMutexName = @"Global\ProcessYard.Desktop";
     private const string ShutdownPipeProcessIdVariable = "PROCESS_YARD_SHUTDOWN_PIPE_PID";
-
-    private static string DataDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "ProcessYard"
-    );
+    private const string DataDirectoryName = "process-yard";
+    private const string LegacyDataDirectoryName = "ProcessYard";
 
     [STAThread]
     public static int Main(string[] args)
@@ -37,23 +35,24 @@ internal static class Program
             args = [];
         }
 
-        var directory = DataDirectory;
-        var defaultCatalogPath = ManagerSession.DefaultCatalogPath(
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "process-yard")
-        );
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var directory = Path.Combine(localAppData, DataDirectoryName);
+        string? legacyDirectory = Path.Combine(localAppData, LegacyDataDirectoryName);
+        var defaultCatalogPath = ManagerSession.DefaultCatalogPath(directory);
         string[] legacyCatalogPaths =
         [
-            ManagerSession.DefaultCatalogPath(directory),
+            ManagerSession.DefaultCatalogPath(legacyDirectory),
             ManagerSession.DefaultCatalogPath(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))
         ];
         var mutexName = DesktopMutexName;
 #if DEBUG
-        using var debugUi = DebugUiHost.Open(DataDirectory);
+        using var debugUi = DebugUiHost.Open(directory);
         if (debugUi is not null)
         {
             directory = debugUi.Profile;
             defaultCatalogPath = ManagerSession.DefaultCatalogPath(directory);
             legacyCatalogPaths = [];
+            legacyDirectory = null;
             mutexName = debugUi.MutexName;
         }
 #endif
@@ -78,6 +77,11 @@ internal static class Program
         );
         try
         {
+            if (legacyDirectory is not null)
+            {
+                ProfileMigration.MoveSettings(legacyDirectory, directory);
+            }
+
             owner = StartOwnerAsync(
                     directory,
                     defaultCatalogPath,
@@ -93,6 +97,11 @@ internal static class Program
                 )
                 .GetAwaiter()
                 .GetResult();
+
+            if (legacyDirectory is not null)
+            {
+                ProfileMigration.RemoveEmptyDirectory(legacyDirectory);
+            }
         }
         catch (Exception exception)
         {
@@ -201,6 +210,7 @@ internal static class Program
         );
         // The ordinary profile's MCP token can be read without administrator privileges.
         var settings = elevatedStartup ? session.Settings with { AutomationEnabled = false } : session.Settings;
+        var mcpStatus = new McpServerStatus(settings.Binding);
         var interactions = settings.AutomationEnabled
             ? new McpInteractionLog(settings.RetainedLines, settings.RetainedCharacters)
             : null;
@@ -208,18 +218,33 @@ internal static class Program
         {
             var logger = logging.Factory.CreateLogger(typeof(Program).FullName!);
             logger.LogDebug("Configuring local automation with enabled state {Enabled}", settings.AutomationEnabled);
-            var automation = settings.AutomationEnabled
-                ? await AutomationHost.StartAsync(
-                    session.Catalog,
-                    settings,
-                    session.Runtime,
-                    shutdown,
-                    interactions,
-                    logging.Factory
-                )
-                : null;
+            Microsoft.AspNetCore.Builder.WebApplication? automation = null;
+            if (settings.AutomationEnabled)
+            {
+                try
+                {
+                    automation = await AutomationHost.StartAsync(
+                        session.Catalog,
+                        settings,
+                        session.Runtime,
+                        shutdown,
+                        interactions,
+                        logging.Factory,
+                        mcpStatus.CountRequest
+                    );
+                    mcpStatus.State = McpListenerState.Listening;
+                }
+                catch (Exception exception) when (
+                    exception is IOException or System.Net.Sockets.SocketException &&
+                    McpServerStatus.IsPortError(exception))
+                {
+                    mcpStatus.State = McpListenerState.PortError;
+                    logger.LogError("MCP could not listen on TCP port {Port} ({ErrorCode})",
+                        mcpStatus.Endpoint?.Port, exception.HResult);
+                }
+            }
             logger.LogInformation("Desktop manager started");
-            return new(session, automation, interactions, logging.Factory);
+            return new(session, automation, interactions, mcpStatus, logging.Factory);
         }
         catch
         {

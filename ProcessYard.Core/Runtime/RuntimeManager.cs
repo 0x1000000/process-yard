@@ -425,9 +425,11 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                 : topology.FolderStopTargets(id).Select(Key);
             var stop = stopKeys.Distinct(Ids).Count(key =>
                 (this._operations.TryGetValue(key, out var operations) &&
-                 operations.Any(operation => !operation.TargetCancellation[key].IsCancellationRequested)) ||
+                 operations.Any(operation => !operation.TargetCancellation[key].IsCancellationRequested &&
+                     operation.Waiting.Any(occurrence => Ids.Equals(operation.OccurrenceTargets[occurrence], key)))) ||
                 (this._restartingTargets.TryGetValue(key, out var restart) && !restart.Cancellation.IsCancellationRequested) ||
-                (this._runs.TryGetValue(key, out var run) && !run.Cancellation.IsCancellationRequested));
+                (this._runs.TryGetValue(key, out var run) && !run.Cancellation.IsCancellationRequested &&
+                 this._targets[key].Snapshot.FinishedAt is null));
             var restart = work.Select(static occurrence => Key(occurrence.Target)).Distinct(Ids)
                 .Count(this.CanRestartActiveTarget);
             return (start, stop, restart);

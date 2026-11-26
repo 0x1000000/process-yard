@@ -193,17 +193,6 @@ internal sealed class PreparationFields : StackPanel
                 SelectedIndex = (int)step.RunCondition
             };
             this._condition.SelectionChanged += (_, _) => this.Changed?.Invoke();
-            this._mode.AddHandler(
-                RequestBringIntoViewEvent,
-                (_, args) =>
-                {
-                    // The popup can bring its own items into view without scrolling the editor.
-                    if (this._mode.IsDropDownOpen)
-                    {
-                        args.Handled = true;
-                    }
-                }
-            );
             this._body.Children.Add(
                 new WrapPanel
                 {

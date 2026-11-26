@@ -3,16 +3,61 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
+using ProcessYard.App.Hosting;
+using ProcessYard.App.Settings;
 
 namespace ProcessYard.App.Workspace;
 
 internal sealed partial class DesktopShell : UserControl
 {
-    internal DesktopShell()
+    private const int McpCountRefreshMilliseconds = 250;
+
+    private readonly (Button Button, string Theme)[] _themeButtons;
+
+    internal DesktopShell(McpServerStatus? mcpStatus)
     {
         this.InitializeComponent();
         DesktopApp.SetCommandHint(this.AppsButton, "Show the application catalog and runtime details.");
         DesktopApp.SetCommandHint(this.SettingsButton, "Open Process Yard settings.");
+        this._themeButtons =
+        [
+            (this.SystemTheme, DesktopThemeNames.System),
+            (this.LightTheme, DesktopThemeNames.Light),
+            (this.WarmLightTheme, DesktopThemeNames.WarmLight),
+            (this.DarkTheme, DesktopThemeNames.Dark)
+        ];
+        DesktopApp.SetCommandHint(this.SystemTheme, "Follow the Windows theme.");
+        DesktopApp.SetCommandHint(this.LightTheme, "Switch to the Light theme.");
+        DesktopApp.SetCommandHint(this.WarmLightTheme, "Switch to the Warm Light theme.");
+        DesktopApp.SetCommandHint(this.DarkTheme, "Switch to the Dark theme.");
+
+        this.McpEndpoint.Text = $"MCP Server (TCP Port: {mcpStatus?.Endpoint?.Port.ToString() ?? "—"})";
+#pragma warning disable CS8524 // The desktop startup assigns only named listener states.
+        var (status, brush) = (mcpStatus?.State ?? McpListenerState.Disabled) switch
+        {
+            McpListenerState.Listening => ("Listening", "YardPositive"),
+            McpListenerState.PortError => ("Port Error", "YardDanger"),
+            McpListenerState.Disabled => ("Disabled", "YardMuted")
+        };
+#pragma warning restore CS8524
+        this.McpStatusText.Text = status;
+        this.McpStatusDot.Bind(Avalonia.Controls.Shapes.Shape.FillProperty, this.GetResourceObservable(brush));
+
+        RefreshCount();
+        if (mcpStatus?.State == McpListenerState.Listening)
+        {
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(McpCountRefreshMilliseconds) };
+            timer.Tick += (_, _) => RefreshCount();
+            this.AttachedToVisualTree += (_, _) =>
+            {
+                RefreshCount();
+                timer.Start();
+            };
+            this.DetachedFromVisualTree += (_, _) => timer.Stop();
+        }
+
+        void RefreshCount() => this.McpRequestCount.Text = $"Session requests: {mcpStatus?.Requests ?? 0}";
     }
 
     internal Control? Page
@@ -22,6 +67,22 @@ internal sealed partial class DesktopShell : UserControl
     }
 
     internal bool HasPrompt => this.Prompt.IsVisible;
+
+    internal void WireThemeButtons(Action<string> setTheme)
+    {
+        foreach (var (button, theme) in this._themeButtons)
+        {
+            button.Click += (_, _) => setTheme(theme);
+        }
+    }
+
+    internal void SelectTheme(string theme)
+    {
+        foreach (var (button, choice) in this._themeButtons)
+        {
+            button.Classes.Set("selected", choice == theme);
+        }
+    }
 
     internal void ShowNotice(string? message)
     {

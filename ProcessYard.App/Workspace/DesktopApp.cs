@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Controls.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform;
@@ -13,6 +12,7 @@ using ProcessYard.App.Hosting;
 using ProcessYard.App.Settings;
 using ProcessYard.Core;
 using ProcessYard.Core.Preferences;
+using ProcessYard.Windows.Displays;
 using ProcessYard.Windows.Startup;
 
 namespace ProcessYard.App.Workspace;
@@ -30,9 +30,20 @@ internal sealed partial class DesktopApp(
 ) : Application
 {
     private const int CommandAvailabilityRefreshIntervalMilliseconds = 250;
-    private const int SubmenuHoverDelayMilliseconds = 700;
 
     public static ThemeVariant WarmLight { get; } = new(DesktopThemeNames.WarmLight, ThemeVariant.Light);
+
+    static DesktopApp()
+    {
+        Control.RequestBringIntoViewEvent.AddClassHandler<ComboBox>(static (combo, args) =>
+        {
+            // Popup items can scroll their own list without moving the surrounding form.
+            if (combo.IsDropDownOpen)
+            {
+                args.Handled = true;
+            }
+        });
+    }
 
     private static readonly string[] ThemeChoices =
         [DesktopThemeNames.System, DesktopThemeNames.Light, DesktopThemeNames.WarmLight, DesktopThemeNames.Dark];
@@ -58,7 +69,6 @@ internal sealed partial class DesktopApp(
     {
         if (this.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            DefaultMenuInteractionHandler.MenuShowDelay = TimeSpan.FromMilliseconds(SubmenuHoverDelayMilliseconds);
             var assetBaseUri = new Uri($"avares://{typeof(DesktopApp).Assembly.GetName().Name}/");
             using var iconStream = AssetLoader.Open(new Uri("Assets/ProcessYard.ico", UriKind.Relative), assetBaseUri);
             var icon = new WindowIcon(iconStream);
@@ -80,10 +90,16 @@ internal sealed partial class DesktopApp(
             PixelPoint? savedPosition = this._preferences.X is { } x && this._preferences.Y is { } y
                 ? new PixelPoint(x, y)
                 : null;
+            var savedMonitor = this._preferences.MonitorId is { Length: > 0 } savedMonitorId
+                ? window.Screens.All.FirstOrDefault(screen => string.Equals(
+                    savedMonitorId,
+                    MonitorIdentity.GetDevicePath(screen.TryGetPlatformHandle()?.Handle ?? 0),
+                    StringComparison.OrdinalIgnoreCase))
+                : null;
             var savedScreen = savedPosition is { } position
                 ? window.Screens.All.FirstOrDefault(screen => screen.WorkingArea.Contains(position))
                 : null;
-            if ((savedScreen ?? window.Screens.Primary) is { } screen)
+            if ((savedMonitor ?? savedScreen ?? window.Screens.Primary) is { } screen)
             {
                 // Leave room for the native window frame and keep the restored window inside the work area.
                 const double frameAllowance = 48;
@@ -99,13 +115,19 @@ internal sealed partial class DesktopApp(
                 );
                 var rightmost = Math.Max(workArea.X, workArea.Right - sizeWithFrame.Width);
                 var bottommost = Math.Max(workArea.Y, workArea.Bottom - sizeWithFrame.Height);
-                window.Position = savedScreen is not null && savedPosition is { } saved
+                window.Position = savedMonitor is not null &&
+                    this._preferences.MonitorOffsetX is { } offsetX &&
+                    this._preferences.MonitorOffsetY is { } offsetY
+                    ? new PixelPoint(
+                        (int)Math.Clamp((long)workArea.X + offsetX, workArea.X, rightmost),
+                        (int)Math.Clamp((long)workArea.Y + offsetY, workArea.Y, bottommost))
+                    : Equals(savedScreen, screen) && savedPosition is { } saved
                     ? new PixelPoint(Math.Clamp(saved.X, workArea.X, rightmost), Math.Clamp(saved.Y, workArea.Y, bottommost))
                     : new PixelPoint(workArea.X + (rightmost - workArea.X) / 2, workArea.Y + (bottommost - workArea.Y) / 2);
             }
 
             _ = new PointerHints(window);
-            var shell = new DesktopShell();
+            var shell = new DesktopShell(owner?.McpStatus);
             this._shell = shell;
             this.SetDashboard(this.BuildDashboard(window, owner?.Catalog, owner?.Applications));
             shell.Page = this._dashboard;
@@ -146,6 +168,7 @@ internal sealed partial class DesktopApp(
                 themeItems.Add(theme, choice);
             }
 
+            shell.WireThemeButtons(SetTheme);
             SynchronizeTheme();
 
             menu.Items.Add(new NativeMenuItemSeparator());
@@ -329,7 +352,8 @@ internal sealed partial class DesktopApp(
                             return null;
                         },
                         logging?.DirectoryPath,
-                        logging?.Factory.CreateLogger<SettingsPage>()
+                        logging?.Factory.CreateLogger<SettingsPage>(),
+                        owner?.McpStatus
                     ),
                     settings: true
                 );
@@ -372,6 +396,7 @@ internal sealed partial class DesktopApp(
 
             void SynchronizeTheme()
             {
+                shell.SelectTheme(this._preferences.Theme);
                 foreach (var (name, item) in themeItems)
                 {
                     item.IsChecked = name == this._preferences.Theme;
@@ -380,15 +405,22 @@ internal sealed partial class DesktopApp(
 
             void SaveWindowPreferences()
             {
-                if (window.WindowState == WindowState.Normal)
+                if (window.IsVisible && window.WindowState == WindowState.Normal)
                 {
+                    var screen = window.Screens.ScreenFromWindow(window);
+                    var monitorId = MonitorIdentity.GetDevicePath(screen?.TryGetPlatformHandle()?.Handle ?? 0);
+                    var workArea = monitorId is not null ? screen?.WorkingArea : null;
+                    var position = window.Position;
                     this._preferences = this._preferences with
                     {
                         Width = Math.Max(window.Bounds.Width, window.MinWidth),
                         Height = Math.Max(window.Bounds.Height, window.MinHeight),
-                        X = window.Position.X,
-                        Y = window.Position.Y,
-                        Maximized = false
+                        X = position.X,
+                        Y = position.Y,
+                        Maximized = false,
+                        MonitorId = monitorId,
+                        MonitorOffsetX = position.X - workArea?.X,
+                        MonitorOffsetY = position.Y - workArea?.Y
                     };
                 }
                 else if (this._preferences.Maximized)
