@@ -5,6 +5,7 @@ namespace ProcessYard.Core.Validation;
 
 public static partial class CatalogValidation
 {
+    internal const string InvalidLockKeys = "Use comma-separated identifiers such as database, _cache2.";
     private static readonly StringComparer IdComparer = StringComparer.OrdinalIgnoreCase;
 
     public static void Validate(Catalog catalog, bool allowQualifiedIds = false, bool allowSourcePaths = false)
@@ -46,7 +47,7 @@ public static partial class CatalogValidation
                 parent = ancestor.GroupBehavior?.GroupId;
             }
 
-            CheckSteps(group.PreparationSteps, null, field);
+            CheckSteps(group.PreparationSteps, null, [], field);
             if (group.Environment is { } environment)
             {
                 var variables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -78,6 +79,11 @@ public static partial class CatalogValidation
                     Error(field + ".targetId", "Target must be an existing application.");
                 }
 
+                if (!entry.CleanupSteps.IsDefaultOrEmpty)
+                {
+                    Error(field + ".cleanupSteps", "Define cleanup steps on the target application.");
+                }
+
                 continue;
             }
 
@@ -93,7 +99,7 @@ public static partial class CatalogValidation
                 Error(field + ".url", "An absolute HTTP or HTTPS URL is required.");
             }
 
-            CheckSteps(entry.PreparationSteps, entry.RunApplication ? entry.LaunchStep : null, field);
+            CheckSteps(entry.PreparationSteps, entry.RunApplication ? entry.LaunchStep : null, entry.CleanupSteps, field);
             if (entry.RunApplication)
             {
                 if (entry.LaunchStep is { } launch)
@@ -147,15 +153,28 @@ public static partial class CatalogValidation
             }
         }
 
-        void CheckSteps(ImmutableArray<Preparation> steps, Launch? launch, string field)
+        void CheckSteps(ImmutableArray<Preparation> steps, Launch? launch, ImmutableArray<Preparation> cleanup, string field)
         {
             var ids = new HashSet<string>(IdComparer);
-            if (!steps.IsDefault)
+            CheckScripts(steps, "preparationSteps");
+            if (launch is not null)
             {
-                for (var index = 0; index < steps.Length; index++)
+                CheckStep(launch.Id, launch.Name, launch.Environment, field + ".launchStep");
+            }
+
+            CheckScripts(cleanup, "cleanupSteps");
+
+            void CheckScripts(ImmutableArray<Preparation> scripts, string collection)
+            {
+                if (scripts.IsDefault)
                 {
-                    var step = steps[index];
-                    var path = $"{field}.preparationSteps[{index}]";
+                    return;
+                }
+
+                for (var index = 0; index < scripts.Length; index++)
+                {
+                    var step = scripts[index];
+                    var path = $"{field}.{collection}[{index}]";
                     if (step is null)
                     {
                         Error(path, "Step cannot be null.");
@@ -175,14 +194,19 @@ public static partial class CatalogValidation
 
                     if (!Enum.IsDefined(step.Mode))
                     {
-                        Error(path + ".mode", "Unsupported preparation mode.");
+                        Error(path + ".mode", "Unsupported script execution mode.");
+                    }
+
+                    if (!Enum.IsDefined(step.RunCondition))
+                    {
+                        Error(path + ".runCondition", "Unsupported run condition.");
+                    }
+
+                    if (!AreValidLockKeys(step.LockKeys))
+                    {
+                        Error(path + ".lockKeys", InvalidLockKeys);
                     }
                 }
-            }
-
-            if (launch is not null)
-            {
-                CheckStep(launch.Id, launch.Name, launch.Environment, field + ".launchStep");
             }
 
             void CheckStep(string id, string name, ImmutableDictionary<string, string>? environment, string path)
@@ -287,6 +311,10 @@ public static partial class CatalogValidation
 
     public static bool IsValidId(string id) => IdPattern().IsMatch(id);
 
+    internal static bool AreValidLockKeys(string? keys) => string.IsNullOrWhiteSpace(keys) ||
+        keys.Split(Preparation.LockKeySeparator, StringSplitOptions.TrimEntries)
+            .All(static key => LockKeyPattern().IsMatch(key));
+
     public static bool IsValidCatalogId(string id)
     {
         var separator = id.IndexOf(':');
@@ -295,4 +323,7 @@ public static partial class CatalogValidation
 
     [GeneratedRegex(@"\A[A-Za-z0-9._-]+\z")]
     private static partial Regex IdPattern();
+
+    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]*\z")]
+    private static partial Regex LockKeyPattern();
 }

@@ -53,6 +53,11 @@ public static class ManagerSettingsValidation
             return "Console line and character retention must both be positive.";
         }
 
+        if (!PreparationLockTimeout.IsValid(settings.PreparationLockTimeoutTenths))
+        {
+            return PreparationLockTimeout.ValidationMessage;
+        }
+
         return settings.InternalLogging is { } logging ? ValidateLogging(logging) : null;
     }
 

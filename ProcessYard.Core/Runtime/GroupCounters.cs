@@ -120,11 +120,11 @@ public sealed record GroupCounters(
                 var totals = state switch
                 {
                     ProcessState.Stopped => CountState(stopped: target.RunApplication ? 1 : 0),
-                    ProcessState.Preparing => CountState(preparing: 1, scriptsRunning: target.RunApplication ? 0 : 1),
+                    ProcessState.Preparing or ProcessState.WaitingForLock or ProcessState.CleaningUp => CountState(preparing: 1, scriptsRunning: target.RunApplication ? 0 : 1),
                     ProcessState.AwaitingStartupKeyword => CountState(preparing: 1, awaitingReadiness: 1),
                     ProcessState.Stopping => CountState(stopping: 1),
                     ProcessState.Completed => CountState(completed: 1),
-                    ProcessState.Failed => CountState(failed: 1),
+                    ProcessState.Failed or ProcessState.PreparationTimedOut => CountState(failed: 1),
                     ProcessState.Running or ProcessState.StartupTimedOut or ProcessState.Processing
                         or ProcessState.WaitingAfterFailure => CountState(running: 1),
                     ProcessState.WaitingAfterSuccess => CountState(running: 1, waitingAfterSuccess: 1)

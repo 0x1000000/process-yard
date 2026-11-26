@@ -4,6 +4,8 @@ namespace ProcessYard.Core;
 
 public sealed record StartOccurrence(Entry Occurrence, Entry Target, ImmutableArray<Group> Prerequisites)
 {
+    internal string LockScope { get; init; } = string.Empty;
+
     internal ImmutableDictionary<string, string>? GroupEnvironment { get; init; }
 
     internal ImmutableDictionary<string, string>? ApplyEnvironment(ImmutableDictionary<string, string>? environment)
@@ -120,6 +122,22 @@ public sealed class CatalogTopology(Catalog catalog)
         return new(parallel, children.ToImmutable(), null);
     }
 
+    internal string LockScope(string? groupId)
+    {
+        if (groupId is null)
+        {
+            return string.Empty;
+        }
+
+        var group = this._groups[groupId];
+        while (group.GroupBehavior?.GroupId is { } parent)
+        {
+            group = this._groups[parent];
+        }
+
+        return group.Id;
+    }
+
     private StartOccurrence Resolve(Entry occurrence)
     {
         var prerequisites = ImmutableArray.CreateBuilder<Group>();
@@ -154,6 +172,7 @@ public sealed class CatalogTopology(Catalog catalog)
 
         return new(occurrence, target, prerequisites.ToImmutable())
         {
+            LockScope = this.LockScope(occurrence.GroupBehavior?.GroupId),
             GroupEnvironment = environment.Count == 0 ? null : environment.ToImmutable()
         };
 

@@ -6,6 +6,35 @@ namespace ProcessYard.Core.Tests;
 
 public sealed class ManagerSettingsTests
 {
+    [Theory]
+    [InlineData("00:00:00.100", 1)]
+    [InlineData("01:00:00.000", 36000)]
+    [InlineData("25:00:30.500", 900305)]
+    [InlineData("99:00:00.000", 3564000)]
+    public void PreparationTimeoutRoundTripsAsFixedPoint(string text, int tenths)
+    {
+        Assert.True(PreparationLockTimeout.TryParse(text, out var value));
+        Assert.Equal(tenths, value);
+        Assert.Equal(text, PreparationLockTimeout.Format(value));
+    }
+
+    [Theory]
+    [InlineData("00:00:00.000")]
+    [InlineData("00:00:00.050")]
+    [InlineData("00:60:00.000")]
+    [InlineData("99:00:00.100")]
+    [InlineData("100:00:00.000")]
+    public void PreparationTimeoutRejectsInvalidTimes(string text)
+        => Assert.False(PreparationLockTimeout.TryParse(text, out _));
+
+    [Fact]
+    public void LegacySettingsDefaultToOneHour()
+    {
+        var settings = System.Text.Json.JsonSerializer.Deserialize("{}", ProcessYardJson.Default.ManagerSettings);
+        Assert.NotNull(settings);
+        Assert.Equal("01:00:00.000", PreparationLockTimeout.Format(settings.PreparationLockTimeoutTenths));
+    }
+
     [Fact]
     public async Task InvalidSaveLeavesPreviousFileAndMalformedSettingsArePreserved()
     {

@@ -50,17 +50,28 @@ public sealed class OutputPagingTests
 
             using var start = await client.PostAsync("/api/v1/managed-apps/script/start", null);
             Assert.Equal(HttpStatusCode.OK, start.StatusCode);
-            var probeLines
-                = runtime.ReadOutput("script", "short")!.Entries.Count(static line => line.Stream == OutputStream.Manager);
-            await CheckPageAsync("long/output?limit=3", [48, 49, 50], oldest: 41, newest: 50, truncated: true);
-            await CheckPageAsync(
-                $"long/output?limit=3&after={42 + probeLines}",
-                [43, 44, 45],
-                oldest: 41,
-                newest: 50,
-                truncated: true
-            );
-            await CheckPageAsync("short/output?limit=3", [4, 5, 6], oldest: 1 - probeLines, newest: 6, truncated: false);
+            var steps = runtime.Describe("script")!.Steps!.ToDictionary(static step => step.Id);
+            var longOffset = runtime.ReadRetainedOutput("script", "long")!.Entries
+                .Last(static line => line.Stream == OutputStream.Stdout).Sequence - 50;
+            var shortOffset = runtime.ReadRetainedOutput("script", "short")!.Entries
+                .First(static line => line.Stream == OutputStream.Stdout).Sequence - 1;
+            await CheckPageAsync("long/output?limit=3",
+                [(49 + longOffset, "line-49"), (50 + longOffset, "line-50"), (51 + longOffset, Elapsed("long"))],
+                oldest: 42 + longOffset, newest: 51 + longOffset, truncated: true);
+            await CheckPageAsync($"long/output?limit=3&after={42 + longOffset}",
+                [(43 + longOffset, "line-43"), (44 + longOffset, "line-44"), (45 + longOffset, "line-45")],
+                oldest: 42 + longOffset, newest: 51 + longOffset, truncated: true);
+            await CheckPageAsync("short/output?limit=3",
+                [(5 + shortOffset, "line-5"), (6 + shortOffset, "line-6"), (7 + shortOffset, Elapsed("short"))],
+                oldest: 1, newest: 7 + shortOffset, truncated: false);
+
+            string Elapsed(string id)
+            {
+                var step = steps[id];
+                var duration = RunElapsedTime.Between(Assert.IsType<DateTimeOffset>(step.StartedAt), Assert.IsType<DateTimeOffset>(step.FinishedAt));
+                return $"Elapsed time: {RunElapsedTime.Format(duration)}";
+            }
+
             const string appPath = "/api/v1/managed-apps/script";
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             while (runtime.ReadLog("script")?.Status != "watching")
@@ -105,24 +116,18 @@ public sealed class OutputPagingTests
                 return JsonDocument.Parse(await response.Content.ReadAsStringAsync(deadline.Token));
             }
 
-            async Task CheckPageAsync(string route, long[] sequences, long oldest, long newest, bool truncated)
+            async Task CheckPageAsync(
+                string route, (long Sequence, string Text)[] expected, long oldest, long newest, bool truncated)
             {
                 using var response = await client.GetAsync($"/api/v1/managed-apps/script/steps/{route}");
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
                 using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
                 var page = json.RootElement;
                 Assert.Equal(truncated, page.GetProperty("truncated").GetBoolean());
-                Assert.Equal(oldest + probeLines, page.GetProperty("oldestSequence").GetInt64());
-                Assert.Equal(newest + probeLines, page.GetProperty("newestSequence").GetInt64());
-                var entries = page.GetProperty("entries").EnumerateArray().ToArray();
-                Assert.Equal(
-                    sequences.Select(sequence => sequence + probeLines),
-                    entries.Select(static entry => entry.GetProperty("sequence").GetInt64())
-                );
-                Assert.Equal(
-                    sequences.Select(static sequence => $"line-{sequence}"),
-                    entries.Select(static entry => entry.GetProperty("text").GetString())
-                );
+                Assert.Equal(oldest, page.GetProperty("oldestSequence").GetInt64());
+                Assert.Equal(newest, page.GetProperty("newestSequence").GetInt64());
+                Assert.Equal(expected, page.GetProperty("entries").EnumerateArray().Select(static entry =>
+                    (entry.GetProperty("sequence").GetInt64(), entry.GetProperty("text").GetString()!)));
             }
         }
         finally

@@ -8,7 +8,7 @@ namespace ProcessYard.App.Workspace;
 
 internal sealed class PointerHints
 {
-    private const int HoverDelayMilliseconds = 1000;
+    private const int HoverDelayMilliseconds = 500;
 
     private readonly Window _window;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(HoverDelayMilliseconds) };
@@ -27,7 +27,7 @@ internal sealed class PointerHints
             }
         };
         window.AddHandler(InputElement.PointerMovedEvent, this.OnPointerMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
-        window.AddHandler(InputElement.TappedEvent, this.OnTapped, RoutingStrategies.Bubble, handledEventsToo: true);
+        window.AddHandler(Button.ClickEvent, this.OnClick, RoutingStrategies.Bubble, handledEventsToo: true);
         window.AddHandler(
             InputElement.PointerPressedEvent,
             (_, _) => this.Close(),
@@ -52,7 +52,6 @@ internal sealed class PointerHints
 
     private void OnPointerMoved(object? sender, PointerEventArgs args)
     {
-        this.Close();
         var pointer = args.GetCurrentPoint(this._window);
         var buttons = pointer.Properties;
         if (args.Pointer.Type != PointerType.Mouse || buttons.IsLeftButtonPressed || buttons.IsRightButtonPressed ||
@@ -61,27 +60,29 @@ internal sealed class PointerHints
             return;
         }
 
-        if (this._window.InputHitTest(pointer.Position, enabledElementsOnly: false) is Control hit)
+        var candidate = this._window.InputHitTest(pointer.Position, enabledElementsOnly: false) is Control hit
+            ? FindHint(hit)
+            : null;
+        if (ReferenceEquals(this._candidate, candidate))
         {
-            this._candidate = FindHint(hit);
-            if (this._candidate is not null)
-            {
-                this._timer.Start();
-            }
+            return;
+        }
+
+        this.Close();
+        this._candidate = candidate;
+        if (candidate is not null)
+        {
+            this._timer.Start();
         }
     }
 
-    private void OnTapped(object? sender, TappedEventArgs args)
+    private void OnClick(object? sender, RoutedEventArgs args)
     {
-        if (args.Pointer.Type == PointerType.Touch && args.Source is Control source &&
-            source.GetSelfAndVisualAncestors()
-                    .OfType<Button>()
-                    .FirstOrDefault(static button => button.Classes.Contains(FieldLabel.HelpIconClass)) is
-                { Parent: Control title } && ToolTip.GetTip(title) is not null)
+        if (args.Source is Button button && button.Classes.Contains(FieldLabel.HelpIconClass))
         {
             this.Close();
-            this._candidate = title;
-            ToolTip.SetIsOpen(title, true);
+            this._candidate = button;
+            ToolTip.SetIsOpen(button, true);
         }
     }
 

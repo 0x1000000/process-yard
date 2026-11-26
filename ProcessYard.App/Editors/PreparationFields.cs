@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using ProcessYard.App.Workspace;
 using ProcessYard.Core;
+using ProcessYard.Core.Validation;
 
 namespace ProcessYard.App.Editors;
 
@@ -16,9 +17,12 @@ internal sealed class PreparationFields : StackPanel
     private readonly List<StepFields> _items = [];
     private readonly string? _defaultDirectory;
 
-    internal PreparationFields(ImmutableArray<Preparation> initial, string? defaultDirectory = null)
+    private readonly string _stepKind;
+
+    internal PreparationFields(ImmutableArray<Preparation> initial, string? defaultDirectory = null, bool cleanup = false)
     {
         this._defaultDirectory = defaultDirectory;
+        this._stepKind = cleanup ? "cleanup" : "preparation";
         this.Spacing = EditFormSpacing.SectionSpacing;
         this.Children.Add(this._stepCount);
         this.Children.Add(this._steps);
@@ -49,14 +53,14 @@ internal sealed class PreparationFields : StackPanel
 
     private void Rebuild()
     {
-        this._stepCount.Text = this._items.Count == 1 ? "1 preparation step" : $"{this._items.Count} preparation steps";
+        this._stepCount.Text = this._items.Count == 1 ? $"1 {this._stepKind} step" : $"{this._items.Count} {this._stepKind} steps";
         this._steps.Children.Clear();
         for (var index = 0; index < this._items.Count; index++)
         {
             var position = index;
             var item = this._items[position];
             this._steps.Children.Add(this.CreateAddButton(position));
-            var step = $"preparation step {position + 1}";
+            var step = $"{this._stepKind} step {position + 1}";
             var up = CreateCommand(
                 "ChevronDown",
                 $"Move {step} up",
@@ -102,8 +106,8 @@ internal sealed class PreparationFields : StackPanel
     {
         var button = new Button { Classes = { "command" }, HorizontalAlignment = HorizontalAlignment.Left };
         InterfaceIcon.SetButtonLabel(button, "Add", "Add");
-        var label = this._items.Count == 0 ? "Add preparation step" :
-            index == this._items.Count ? "Add preparation step at the end" : $"Add before preparation step {index + 1}";
+        var label = this._items.Count == 0 ? $"Add {this._stepKind} step" :
+            index == this._items.Count ? $"Add {this._stepKind} step at the end" : $"Add before {this._stepKind} step {index + 1}";
         AutomationProperties.SetName(button, label);
         DesktopApp.SetCommandHint(button, label + ".");
         button.Click += (_, _) => this.Add(index);
@@ -151,7 +155,10 @@ internal sealed class PreparationFields : StackPanel
         private readonly TextBox _environment;
         private readonly CheckBox _enabled;
         private readonly ComboBox _mode;
+        private readonly TextBox _lockKeys;
+        private readonly ComboBox _condition;
         private readonly FieldFeedback _nameFeedback;
+        private readonly FieldFeedback _lockKeysFeedback;
         private readonly FieldFeedback _scriptFeedback;
         private readonly FieldFeedback _environmentFeedback;
         private int _position;
@@ -161,8 +168,17 @@ internal sealed class PreparationFields : StackPanel
             this._original = step;
             this.Spacing = EditFormSpacing.LabelSpacing;
             this._enabled = new() { Content = "Enabled", IsChecked = step.Enabled };
-            this._body.Children.Add(FieldLabel.WithHelp(this._enabled, "Include this step when preparation runs."));
-            this._name = this.Field("Step name", step.Name, "The name shown for this preparation step.", required: true);
+            var nameFields = new StackPanel { Spacing = EditFormSpacing.LabelSpacing };
+            this._name = this.Field("Step name", step.Name, "The name shown for this step.", required: true, container: nameFields);
+            var enabled = FieldLabel.WithHelp(this._enabled, "Include this step when its run condition is met.");
+            enabled.VerticalAlignment = VerticalAlignment.Bottom;
+            enabled.Margin = new Thickness(MetadataColumnGap, 0, 0, 0);
+            Grid.SetColumn(enabled, 1);
+            this._body.Children.Add(new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+                Children = { nameFields, enabled }
+            });
             this._id = new TextBox { Text = step.Id, Width = StepIdWidth };
             this._id.TextChanged += (_, _) => this.Changed?.Invoke();
             this._mode = new()
@@ -171,6 +187,12 @@ internal sealed class PreparationFields : StackPanel
                 SelectedItem = step.Mode,
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
+            this._condition = new()
+            {
+                ItemsSource = new[] { "On success", "On failure", "Always" },
+                SelectedIndex = (int)step.RunCondition
+            };
+            this._condition.SelectionChanged += (_, _) => this.Changed?.Invoke();
             this._mode.AddHandler(
                 RequestBringIntoViewEvent,
                 (_, args) =>
@@ -206,18 +228,52 @@ internal sealed class PreparationFields : StackPanel
                         new StackPanel
                         {
                             Spacing = EditFormSpacing.LabelSpacing,
+                            Margin = new Thickness(0, 0, MetadataColumnGap, EditFormSpacing.LabelSpacing),
                             Children =
                             {
                                 new FieldLabel(
                                     this._mode,
                                     "Execution mode",
-                                    "Controls when the PowerShell script runs."
+                                    """
+                                    Wait: Wait for the script to finish before continuing.
+                                    Detached: Start the script and continue without waiting for it to finish.
+                                    """
                                 ),
                                 this._mode
+                            }
+                        },
+                        new StackPanel
+                        {
+                            Spacing = EditFormSpacing.LabelSpacing,
+                            Children =
+                            {
+                                new FieldLabel(
+                                    this._condition,
+                                    "Run condition",
+                                    """
+                                    On success: Run when the preceding work succeeded.
+                                    On failure: Run when the preceding work failed.
+                                    Always: Run regardless of the preceding result.
+                                    """
+                                ),
+                                this._condition
                             }
                         }
                     }
                 }
+            );
+            this._lockKeys = this.Field(
+                "Lock keys",
+                step.LockKeys,
+                "This step holds these keys until it finishes. " + CatalogValidation.InvalidLockKeys,
+                required: false
+            );
+            this._lockKeys.IsEnabled = step.Mode == PreparationMode.Wait;
+            this._lockKeysFeedback = new(
+                this._body,
+                this._lockKeys,
+                () => CatalogValidation.AreValidLockKeys(this._lockKeys.Text) ? null : CatalogValidation.InvalidLockKeys,
+                this.OnFieldChanged
             );
             this._script = this.Field(
                 "PowerShell script",
@@ -227,13 +283,6 @@ internal sealed class PreparationFields : StackPanel
                 multiline: true
             );
             this._script.FontFamily = ScriptFont;
-            this._directory = this.Field(
-                "Working directory",
-                step.WorkingDirectory,
-                "The directory the script starts in.",
-                required: false
-            );
-            this._body.Children.Add(PathPicker.Browse(this._directory, "Browse for working directory", folder: true));
             this._environment = this.Field(
                 "Environment overrides",
                 EnvironmentFields.Format(step.Environment),
@@ -241,8 +290,15 @@ internal sealed class PreparationFields : StackPanel
                 required: false,
                 multiline: true
             );
+            this._directory = this.Field(
+                "Working directory",
+                step.WorkingDirectory,
+                "The directory the script starts in.",
+                required: false
+            );
+            this._body.Children.Add(PathPicker.Browse(this._directory, "Browse for working directory", folder: true));
             this._nameFeedback = new(
-                this._body,
+                nameFields,
                 this._name,
                 () => string.IsNullOrWhiteSpace(this._name.Text) ? "Enter a step name." : null,
                 this.OnFieldChanged
@@ -263,7 +319,11 @@ internal sealed class PreparationFields : StackPanel
                 this.OnFieldChanged
             );
             this._enabled.IsCheckedChanged += (_, _) => this.Changed?.Invoke();
-            this._mode.SelectionChanged += (_, _) => this.Changed?.Invoke();
+            this._mode.SelectionChanged += (_, _) =>
+            {
+                this._lockKeys.IsEnabled = this._mode.SelectedItem is PreparationMode.Wait;
+                this.Changed?.Invoke();
+            };
             this._expander = new Expander
             {
                 Header = this._header,
@@ -279,7 +339,8 @@ internal sealed class PreparationFields : StackPanel
         internal Action? Changed { get; set; }
 
         internal bool HasVisitedErrors
-            => this._nameFeedback.HasError || this._scriptFeedback.HasError || this._environmentFeedback.HasError;
+            => this._nameFeedback.HasError || this._lockKeysFeedback.HasError || this._scriptFeedback.HasError ||
+               this._environmentFeedback.HasError;
 
         internal ActionStrip Commands { get; } = new();
 
@@ -298,8 +359,10 @@ internal sealed class PreparationFields : StackPanel
             result._script.Text = this._script.Text;
             result._directory.Text = string.IsNullOrWhiteSpace(this._directory.Text) ? defaultDirectory : this._directory.Text;
             result._environment.Text = this._environment.Text;
+            result._lockKeys.Text = this._lockKeys.Text;
             result._enabled.IsChecked = this._enabled.IsChecked;
             result._mode.SelectedItem = this._mode.SelectedItem;
+            result._condition.SelectedIndex = this._condition.SelectedIndex;
             return result;
         }
 
@@ -318,7 +381,9 @@ internal sealed class PreparationFields : StackPanel
                 Enabled = this._enabled.IsChecked == true,
                 WorkingDirectory = string.IsNullOrWhiteSpace(this._directory.Text) ? null : this._directory.Text.Trim(),
                 Environment = environment,
-                Mode = this._mode.SelectedItem is PreparationMode mode ? mode : PreparationMode.Wait
+                LockKeys = string.IsNullOrWhiteSpace(this._lockKeys.Text) ? null : this._lockKeys.Text,
+                Mode = this._mode.SelectedItem is PreparationMode mode ? mode : PreparationMode.Wait,
+                RunCondition = (StepRunCondition)this._condition.SelectedIndex
             };
         }
 
@@ -336,14 +401,16 @@ internal sealed class PreparationFields : StackPanel
             AutomationProperties.SetName(this._expander, this._header.Text);
         }
 
-        private TextBox Field(string label, string? value, string hint, bool required, bool multiline = false)
+        private TextBox Field(
+            string label, string? value, string hint, bool required, bool multiline = false, StackPanel? container = null)
         {
+            container ??= this._body;
             var field = new TextBox
             {
                 Text = value, AcceptsReturn = multiline, MinHeight = multiline ? MultilineFieldMinHeight : 0
             };
-            this._body.Children.Add(new FieldLabel(field, label, hint, required) { Margin = EditFormSpacing.BeforeField });
-            this._body.Children.Add(field);
+            container.Children.Add(new FieldLabel(field, label, hint, required) { Margin = EditFormSpacing.BeforeField });
+            container.Children.Add(field);
             return field;
         }
     }

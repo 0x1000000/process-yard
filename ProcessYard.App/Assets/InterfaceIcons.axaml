@@ -332,6 +332,21 @@
             </ControlTemplate>
         </Setter>
     </ControlTheme>
+    <ControlTheme x:Key="StopActionIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Path Data="M8 3.5H16Q17.2 3.5 17.8 4.55L21.4 10.95Q22 12 21.4 13.05L17.8 19.45Q17.2 20.5 16 20.5H8Q6.8 20.5 6.2 19.45L2.6 13.05Q2 12 2.6 10.95L6.2 4.55Q6.8 3.5 8 3.5Z"
+                              Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path Data="M8 3.5H16Q17.2 3.5 17.8 4.55L21.4 10.95Q22 12 21.4 13.05L17.8 19.45Q17.2 20.5 16 20.5H8Q6.8 20.5 6.2 19.45L2.6 13.05Q2 12 2.6 10.95L6.2 4.55Q6.8 3.5 8 3.5Z"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
     <ControlTheme x:Key="StopIcon" TargetType="ContentControl">
         <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
         <Setter Property="Template">

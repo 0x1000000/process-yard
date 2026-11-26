@@ -645,7 +645,7 @@ public sealed class RuntimeManagerTests
             );
             await store.CommitAsync(_ => new([], [script]));
             var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var runner = new PreparationRunner(async token =>
+            var runner = new PreparationRunner(async (_, token) =>
             {
                 entered.SetResult();
                 if (cancel)
@@ -683,10 +683,332 @@ public sealed class RuntimeManagerTests
         }
     }
 
-    private sealed class PreparationRunner(Func<CancellationToken, Task<int?>> prepare) : IProcessRunner
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunningLockedPreparationTimesOutAndReleasesItsKeys(bool shared)
+    {
+        const int timeoutTenths = 20;
+        const string expected = "Preparation step 'Hold' timed out after 00:00:02.000.";
+        var directory = Directory.CreateTempSubdirectory("ProcessYardPreparationTimeout");
+        try
+        {
+            var store = await CatalogStore.OpenAsync(Path.Combine(directory.FullName, "catalog.json"));
+            var step = new Preparation("hold", "Hold", "Write-Output started; Start-Sleep -Seconds 60") { LockKeys = "db" };
+            var folder = new Group("root", "Root", null, shared ? [step] : []);
+            var hold = new Entry("hold", "Hold", null, new(folder.Id),
+                shared ? [new("local", "Local", "Write-Output unexpected")] : [step], RunApplication: false);
+            var next = new Entry("next", "Next", null, new(folder.Id, DisregardGroupSteps: true),
+                [new Preparation("next", "Next", "Write-Output acquired") { LockKeys = "db" }], RunApplication: false);
+            var warmup = new Entry("warmup", "Warmup", null, null,
+                [new("warmup", "Warmup", "exit 0")], RunApplication: false);
+            await store.CommitAsync(_ => new([folder], [hold, next, warmup]));
+            await using var runtime = new RuntimeManager(store, new WindowsProcessRunner(),
+                new() { PreparationLockTimeoutTenths = timeoutTenths });
+            var deadline = TimeSpan.FromSeconds(15);
+            Assert.True((await runtime.StartAsync(warmup.Id).WaitAsync(deadline)).Succeeded);
+
+            Assert.Equal(new WorkResult(false, expected), await runtime.StartAsync(hold.Id).WaitAsync(deadline));
+            var steps = runtime.Describe(hold.Id)!.Steps!;
+            var observed = Assert.Single(steps, static item => item.Name is "Hold" or "Root · Hold");
+            if (shared)
+            {
+                Assert.Null(Assert.Single(steps, static item => item.Id == "local").StartedAt);
+            }
+
+            Assert.Equal(ProcessState.PreparationTimedOut, observed.State);
+            Assert.NotNull(observed.StartedAt);
+            Assert.Null(observed.ExitCode);
+            var output = runtime.ReadOutput(hold.Id, observed.Id)!.Entries;
+            Assert.Equal(["started"], output.Where(static line => line.Stream == OutputStream.Stdout).Select(static line => line.Text));
+            Assert.Contains(expected, output.Select(static line => line.Text));
+            Assert.True((await runtime.StartAsync(next.Id).WaitAsync(deadline)).Succeeded);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task QueuedPreparationTimesOutWhileHolderIsStillStopping()
+    {
+        const int timeoutTenths = 10;
+        const string expected = "Preparation step 'Waiter' timed out after 00:00:01.000.";
+        var directory = Directory.CreateTempSubdirectory("ProcessYardQueuedPreparationTimeout");
+        try
+        {
+            var store = await CatalogStore.OpenAsync(Path.Combine(directory.FullName, "catalog.json"));
+            var holder = MakeApp("holder", "Holder");
+            var waiter = MakeApp("waiter", "Waiter");
+            var follower = MakeApp("follower", "Follower");
+            await store.CommitAsync(_ => new([], [holder, waiter, follower]));
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var runner = new PreparationRunner(async (step, token) =>
+            {
+                if (step.Id != "holder")
+                {
+                    Assert.Equal("follower", step.Id);
+                    return 0;
+                }
+
+                entered.SetResult();
+                using var registration = token.Register(() => stopping.SetResult());
+                await release.Task;
+                return 0;
+            });
+            await using var runtime = new RuntimeManager(store, runner, new() { PreparationLockTimeoutTenths = timeoutTenths });
+            var deadline = TimeSpan.FromSeconds(10);
+            var hold = runtime.StartAsync(holder.Id);
+            try
+            {
+                await entered.Task.WaitAsync(deadline);
+                var wait = runtime.StartAsync(waiter.Id);
+                Assert.Equal(ProcessState.WaitingForLock, Assert.Single(runtime.Describe(waiter.Id)!.Steps!).State);
+                await stopping.Task.WaitAsync(deadline);
+                Assert.Equal(new WorkResult(false, expected), await wait.WaitAsync(deadline));
+                var observed = Assert.Single(runtime.Describe(waiter.Id)!.Steps!);
+                Assert.Equal(ProcessState.PreparationTimedOut, observed.State);
+                Assert.Null(observed.StartedAt);
+                Assert.False(hold.IsCompleted);
+            }
+            finally
+            {
+                release.SetResult();
+            }
+
+            Assert.False((await hold.WaitAsync(deadline)).Succeeded);
+            Assert.True((await runtime.StartAsync(follower.Id).WaitAsync(deadline)).Succeeded);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+
+        static Entry MakeApp(string id, string name) =>
+            new(id, name, null, null, [new Preparation(id, name, "exit 0") { LockKeys = "db" }], RunApplication: false);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(7)]
+    public async Task NaturalExitRunsMatchingCleanupAndPreservesProcessResult(int exitCode)
+    {
+        var directory = Directory.CreateTempSubdirectory("ProcessYardCleanup");
+        try
+        {
+            var store = await CatalogStore.OpenAsync(Path.Combine(directory.FullName, "catalog.json"));
+            var executable = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Console", "ProcessYard.TestConsole.exe");
+            var app = new Entry("app", "App", null, null, [],
+                LaunchStep: new("launch", "Launch", executable, ["echo", exitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)]),
+                CleanupSteps:
+                [
+                    new("success", "Success", "exit 4"),
+                    new("recover", "Recover", "exit 0", RunCondition: StepRunCondition.OnFailure),
+                    new("disabled", "Disabled", "exit 99", Enabled: false, RunCondition: StepRunCondition.Always),
+                    new("always", "Always", "Write-Output cleaned; exit 8", RunCondition: StepRunCondition.Always)
+                        { LockKeys = "database" }
+                ]);
+            await store.CommitAsync(_ => new([], [app]));
+            await using var runtime = new RuntimeManager(store, new WindowsProcessRunner(), new());
+            var deadline = TimeSpan.FromSeconds(15);
+            await runtime.StartAsync(app.Id).WaitAsync(deadline);
+            var terminal = exitCode == 0 ? ProcessState.Completed : ProcessState.Failed;
+            var final = await runtime.WaitForStatusAsync(app.Id, [terminal], 0, deadline, CancellationToken.None);
+            Assert.Equal(WaitOutcome.Matched, final?.Outcome);
+            var snapshot = runtime.Describe(app.Id)!;
+            Assert.Equal(terminal, snapshot.State);
+            Assert.Equal(exitCode, snapshot.ExitCode);
+            var steps = snapshot.Steps!.ToDictionary(static step => step.Id);
+            Assert.Equal(exitCode, steps["launch"].ExitCode);
+            Assert.Equal(exitCode == 0 ? ProcessState.Failed : ProcessState.Stopped, steps["success"].State);
+            Assert.Equal(ProcessState.Completed, steps["recover"].State);
+            Assert.Equal(ProcessState.Stopped, steps["disabled"].State);
+            Assert.True(steps["always"].IsCleanup);
+            Assert.Equal(8, steps["always"].ExitCode);
+            Assert.Equal("cleaned", Assert.Single(runtime.ReadOutput(app.Id, "always")!.Entries,
+                static line => line.Stream == OutputStream.Stdout).Text);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StopOrRestartCancelsCleanupAndSkipsRemainingSteps(bool restart)
+    {
+        var directory = Directory.CreateTempSubdirectory("ProcessYardCleanupStop");
+        try
+        {
+            var store = await CatalogStore.OpenAsync(Path.Combine(directory.FullName, "catalog.json"));
+            var app = new Entry("app", "App", null, null, [],
+                LaunchStep: new("launch", "Launch", "fixture.exe", []),
+                CleanupSteps:
+                [
+                    new("cleanup", "Cleanup", "exit 0"),
+                    new("remaining", "Remaining", "exit 0", RunCondition: StepRunCondition.Always)
+                ]);
+            await store.CommitAsync(_ => new([], [app]));
+            var runner = new CleanupRunner();
+            await using var runtime = new RuntimeManager(store, runner, new());
+            var deadline = TimeSpan.FromSeconds(10);
+            Assert.True((await runtime.StartAsync(app.Id).WaitAsync(deadline)).Succeeded);
+            Task stopping;
+            try
+            {
+                await runner.CleanupStarted.Task.WaitAsync(deadline);
+                Assert.Equal(ProcessState.CleaningUp, runtime.Get(app.Id)!.State);
+                Assert.Equal(0, runtime.Get(app.Id)!.ExitCode);
+                stopping = restart ? runtime.RestartAsync(app.Id) : runtime.StopAsync(app.Id);
+                await runner.CleanupStopping.Task.WaitAsync(deadline);
+                Assert.Equal(1, runner.LaunchCount);
+                Assert.False(stopping.IsCompleted);
+            }
+            finally
+            {
+                runner.ReleaseCleanup.TrySetResult();
+            }
+
+            await stopping.WaitAsync(deadline);
+            Assert.Equal(0, runner.RemainingCount);
+            if (restart)
+            {
+                Assert.Equal(2, runner.LaunchCount);
+                await runtime.StopAsync(app.Id).WaitAsync(deadline);
+            }
+            else
+            {
+                Assert.Equal(ProcessState.Completed, runtime.Get(app.Id)!.State);
+                Assert.Equal(0, runtime.Get(app.Id)!.ExitCode);
+            }
+
+            Assert.Equal(1, runner.CleanupCount);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedLaunchOrManualStopSkipsCleanup(bool stop)
+    {
+        var directory = Directory.CreateTempSubdirectory("ProcessYardSkipCleanup");
+        try
+        {
+            var store = await CatalogStore.OpenAsync(Path.Combine(directory.FullName, "catalog.json"));
+            var executable = stop
+                ? Path.Combine(AppContext.BaseDirectory, "Fixtures", "Console", "ProcessYard.TestConsole.exe")
+                : Path.Combine(directory.FullName, "missing.exe");
+            var app = new Entry("app", "App", null, null, [],
+                LaunchStep: new("launch", "Launch", executable, ["hold", "exit"]),
+                CleanupSteps: [new("cleanup", "Cleanup", "exit 7", RunCondition: StepRunCondition.Always)]);
+            await store.CommitAsync(_ => new([], [app]));
+            await using var runtime = new RuntimeManager(store, new WindowsProcessRunner(), new());
+            var deadline = TimeSpan.FromSeconds(10);
+            Assert.Equal(stop, (await runtime.StartAsync(app.Id).WaitAsync(deadline)).Succeeded);
+            if (stop)
+            {
+                await runtime.StopAsync(app.Id).WaitAsync(deadline);
+            }
+
+            Assert.Equal(stop ? ProcessState.Stopped : ProcessState.Failed, runtime.Get(app.Id)!.State);
+            var cleanup = Assert.Single(runtime.Describe(app.Id)!.Steps!, static step => step.IsCleanup);
+            Assert.Null(cleanup.StartedAt);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ScriptAndSharedPreparationRecoverUsingTheLastExecutedStep()
+    {
+        var directory = Directory.CreateTempSubdirectory("ProcessYardConditions");
+        try
+        {
+            var store = await CatalogStore.OpenAsync(Path.Combine(directory.FullName, "catalog.json"));
+            var group = new Group("group", "Group", null,
+                [new("group-fail", "Fail", "exit 3"), new("group-recover", "Recover", "exit 0", RunCondition: StepRunCondition.OnFailure)]);
+            var app = new Entry("script", "Script", null, new(group.Id),
+                [
+                    new("fail", "Fail", "exit 4"),
+                    new("skip", "Skip", "exit 9"),
+                    new("recover", "Recover", "exit 0", RunCondition: StepRunCondition.OnFailure),
+                    new("last", "Last", "exit 7", RunCondition: StepRunCondition.Always),
+                    new("skip-last", "Skip last", "exit 0", Enabled: false, RunCondition: StepRunCondition.Always)
+                ],
+                RunApplication: false,
+                CleanupSteps: [new("dormant", "Dormant", "exit 0", RunCondition: StepRunCondition.Always)]);
+            await store.CommitAsync(_ => new([group], [app]));
+            await using var runtime = new RuntimeManager(store, new WindowsProcessRunner(), new());
+            var result = await runtime.StartAsync(app.Id).WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.Equal(new WorkResult(false, "Preparation step 'Last' exited with code 7."), result);
+            var snapshot = runtime.Describe(app.Id)!;
+            Assert.Equal(ScriptRunResult.Failed, snapshot.ScriptResult);
+            Assert.Equal(7, snapshot.ExitCode);
+            Assert.Equal(
+                [("group:group-fail", 3), ("group:group-recover", 0), ("fail", 4), ("recover", 0), ("last", 7)],
+                snapshot.Steps!.Where(static step => step.ExitCode.HasValue)
+                    .Select(static step => (step.Id, step.ExitCode.GetValueOrDefault())));
+            Assert.DoesNotContain(runtime.Describe(app.Id)!.Steps!, static step => step.IsCleanup);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private sealed class CleanupRunner : IProcessRunner
+    {
+        public TaskCompletionSource CleanupStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource CleanupStopping { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseCleanup { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int LaunchCount { get; private set; }
+        public int CleanupCount { get; private set; }
+        public int RemainingCount { get; private set; }
+
+        public async Task<int?> PrepareAsync(Preparation step, Action<OutputStream, string> output, CancellationToken token)
+        {
+            if (step.Id == "remaining")
+            {
+                this.RemainingCount++;
+                return 0;
+            }
+
+            this.CleanupCount++;
+            using var registration = token.Register(() => this.CleanupStopping.TrySetResult());
+            this.CleanupStarted.TrySetResult();
+            await this.ReleaseCleanup.Task;
+            token.ThrowIfCancellationRequested();
+            return 0;
+        }
+
+        public async Task<int> LaunchAsync(Launch launch, Action started, Action<OutputStream, string> output, CancellationToken token)
+        {
+            this.LaunchCount++;
+            started();
+            if (this.LaunchCount == 2)
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
+
+            return 0;
+        }
+    }
+
+    private sealed class PreparationRunner(Func<Preparation, CancellationToken, Task<int?>> prepare) : IProcessRunner
     {
         public Task<int?> PrepareAsync(Preparation step, Action<OutputStream, string> output, CancellationToken cancellationToken)
-            => prepare(cancellationToken);
+            => prepare(step, cancellationToken);
 
         public Task<int> LaunchAsync(
             Launch launch, Action started, Action<OutputStream, string> output, CancellationToken cancellationToken)

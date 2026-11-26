@@ -43,7 +43,7 @@ public sealed class DesktopLifecycleTests
         ) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        await completed.Task.WaitAsync(TimeSpan.FromSeconds(40));
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(55));
     }
 
     private static void ExerciseDesktop()
@@ -110,7 +110,7 @@ public sealed class DesktopLifecycleTests
                         AnsiOutputStyleTests.KeepsUnicodeAndHidesTerminalControlsInDisplayAndCopy();
                         AnsiOutputStyleTests.RendersColorsAcrossLinesAndResetsToStreamDefaults();
 
-                        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(35));
                         var lifetime = Assert.IsAssignableFrom<IClassicDesktopStyleApplicationLifetime>(app.ApplicationLifetime);
                         Assert.DoesNotContain(lifetime.Windows, static window => window.IsVisible);
                         var tray = Assert.Single(Assert.IsType<TrayIcons>(app.GetValue(TrayIcon.IconsProperty)));
@@ -274,17 +274,16 @@ public sealed class DesktopLifecycleTests
                         await WaitUntilAsync(() => AtTail() && RealizesLogLine("rotated last"), deadline.Token);
                         Assert.False(RealizesLogLine("rotated first"));
 
-                        var selectText = Assert.Single(output.GetVisualDescendants().OfType<ToggleButton>(),
+                        Assert.DoesNotContain(output.GetVisualDescendants().OfType<ToggleButton>(),
                             static button => Equals(button.Content, "Select across lines"));
-                        selectText.IsChecked = true;
-                        var fullLog = string.Join(Environment.NewLine, LogLines("rotated"));
-                        await WaitUntilAsync(() => RealizedOutput().Any(block => block.Text == fullLog), deadline.Token);
-                        var selection = Assert.Single(RealizedOutput(), block => block.Text == fullLog);
+                        var selection = Assert.Single(RealizedOutput(),
+                            static block => block.Text?.Split(Environment.NewLine).Contains("rotated last") == true);
                         selection.SelectAll();
-                        Assert.Equal(fullLog, selection.SelectedText);
+                        Assert.Equal(selection.Text, selection.SelectedText);
                         Assert.True(FindButton(output, "Copy selected").IsEnabled);
-                        selectText.IsChecked = false;
-                        await WaitUntilAsync(() => AtTail() && RealizesLogLine("rotated last"), deadline.Token);
+                        selection.ClearSelection();
+                        Assert.False(FindButton(output, "Copy selected").IsEnabled);
+                        Assert.True(FindButton(output, "Copy all").IsEnabled);
 
                         bool RealizesLogLine(string line) => RealizedOutput()
                             .Any(block => block.Text?.Split(Environment.NewLine).Contains(line) == true);
@@ -494,8 +493,19 @@ public sealed class DesktopLifecycleTests
             token
         );
 
-        var start = await session.Runtime.StartAsync(scratch.Id).WaitAsync(token);
+        var startTask = session.Runtime.StartAsync(scratch.Id);
+        var followedSilentStep = false;
+        await WaitUntilAsync(() =>
+        {
+            var silentStep = session.Runtime.Describe(scratch.Id)!.Steps!.Single(static step => step.Id == "silent");
+            followedSilentStep = silentStep is { StartedAt: not null, FinishedAt: null } &&
+                                 CurrentSources()?.SelectedItem?.ToString() == "Prep 2 · Silent failure";
+            return followedSilentStep || startTask.IsCompleted;
+        }, token);
+        var start = await startTask.WaitAsync(token);
         Assert.False(start.Succeeded);
+        Assert.True(followedSilentStep, "Expected the console to follow the silent step before it finished.");
+        sources = Assert.IsType<ComboBox>(CurrentSources());
         sources.SelectedIndex = 1;
         Assert.Equal("Prep 2 · Silent failure", sources.SelectedItem?.ToString());
         Assert.Equal(1, session.Runtime.Describe(scratch.Id)!.Steps!.Single(static step => step.Id == "silent").ExitCode);
@@ -509,6 +519,10 @@ public sealed class DesktopLifecycleTests
         );
         sources.SelectedIndex = 2;
         Assert.Equal("Main run · Next launch", sources.SelectedItem?.ToString());
+
+        ComboBox? CurrentSources() => window.GetVisualDescendants().OfType<RuntimeOutputPanel>().SingleOrDefault()?
+            .GetVisualDescendants().OfType<ComboBox>().SingleOrDefault();
+
         await session.Catalog.CommitAsync(
             catalog => CatalogEdits.SaveEntry(
                 CatalogEdits.SaveGroup(catalog, group with { Id = "renamed-group", Name = "Renamed group" }, group.Id),

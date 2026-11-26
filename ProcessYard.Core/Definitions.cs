@@ -42,7 +42,9 @@ public sealed record Entry(
     bool RunApplication = true,
     Launch? LaunchStep = null,
     bool WatchLog = false,
-    LogWatch? LogWatch = null);
+    LogWatch? LogWatch = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<Preparation> CleanupSteps = default);
 
 public sealed record Preparation(
     string Id,
@@ -52,9 +54,28 @@ public sealed record Preparation(
     string? WorkingDirectory = null,
     ImmutableDictionary<string, string>? Environment = null,
     PreparationMode Mode = PreparationMode.Wait,
-    string ScriptType = Preparation.PowerShellScriptType)
+    string ScriptType = Preparation.PowerShellScriptType,
+    StepRunCondition RunCondition = StepRunCondition.OnSuccess)
 {
     internal const string PowerShellScriptType = "ps";
+    internal const char LockKeySeparator = ',';
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LockKeys { get; init; }
+
+#pragma warning disable CS8524 // The catalog validates named conditions.
+    internal bool ShouldRun(bool previousSucceeded) => this.Enabled && (this.RunCondition switch
+    {
+        StepRunCondition.OnSuccess => previousSucceeded,
+        StepRunCondition.OnFailure => !previousSucceeded,
+        StepRunCondition.Always => true
+    });
+#pragma warning restore CS8524
+
+    internal string[] GetLockKeys() => this.Mode == PreparationMode.Wait && this.LockKeys is { } keys
+        ? keys.Split(LockKeySeparator, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+        : [];
 }
 
 public enum PreparationMode
@@ -130,7 +151,8 @@ public sealed record ManagerSettings(
     int RetainedLines = 2000,
     int RetainedCharacters = 250000,
     string? DefinitionPath = null,
-    InternalLoggingSettings? InternalLogging = null)
+    InternalLoggingSettings? InternalLogging = null,
+    int PreparationLockTimeoutTenths = Preferences.PreparationLockTimeout.DefaultTenths)
 {
     public const string DefaultBinding = "http://127.0.0.1:5189";
 }

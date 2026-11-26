@@ -12,5 +12,8 @@ public enum ProcessState
     WaitingAfterFailure,
     Stopping,
     Completed,
-    Failed
+    Failed,
+    WaitingForLock,
+    PreparationTimedOut,
+    CleaningUp
 }

@@ -546,7 +546,7 @@ internal sealed partial class DesktopApp
             const string stopBrush = "YardDanger";
             const string restartBrush = "YardAccent";
             var startAction = ActionButton(startLabel, "Play", startBrush, start, static availability => availability.Start);
-            var stopAction = ActionButton("Stop", "Stop", stopBrush, stop, static availability => availability.Stop);
+            var stopAction = ActionButton("Stop", InterfaceIcon.StopAction, stopBrush, stop, static availability => availability.Stop);
             var restartAction = ActionButton("Restart", "Refresh", restartBrush, restart, static availability => availability.Restart);
             var panel = new StackPanel
             {
@@ -805,7 +805,7 @@ internal sealed partial class DesktopApp
                         var action = stopping ? "Stop" : target.RunApplication ? "Start" : "Run";
                         if (Avalonia.Automation.AutomationProperties.GetName(toggle) != action)
                         {
-                            InterfaceIcon.SetButtonLabel(toggle, stopping ? "Stop" : "Play", action);
+                            InterfaceIcon.SetButtonLabel(toggle, stopping ? InterfaceIcon.StopAction : "Play", action);
                         }
 
                         toggle.IsEnabled = !busy && (snapshot?.CanStart == true || snapshot?.CanStop == true);
@@ -903,7 +903,7 @@ internal sealed partial class DesktopApp
             if (group is not null && owner?.Runtime is { } runtime)
             {
                 menu.Items.Add(MenuAction("Start group", "Play", () => runtime.StartFolderAsync(group.Id)));
-                menu.Items.Add(MenuAction("Stop group", "Stop", () => runtime.StopFolderAsync(group.Id)));
+                menu.Items.Add(MenuAction("Stop group", InterfaceIcon.StopAction, () => runtime.StopFolderAsync(group.Id)));
                 menu.Items.Add(MenuAction("Restart active", "Refresh", () => runtime.RestartActiveAsync(group.Id)));
                 menu.Items.Add(new Separator());
             }
@@ -989,7 +989,7 @@ internal sealed partial class DesktopApp
                 menu.Items.Add(
                     MenuAction(
                         "Stop",
-                        "Stop",
+                        InterfaceIcon.StopAction,
                         () => runtime.StopAsync(entry.Id),
                         () => runtime.Get(entry.Id)?.CanStop == true ? null : "There is no active work to stop."
                     )
@@ -1135,7 +1135,7 @@ internal sealed partial class DesktopApp
                 };
                 lifecycle[0].Classes.Add("accent");
                 InterfaceIcon.SetButtonLabel(lifecycle[0], "Play", target.RunApplication ? "Start" : "Run", onAccent: true);
-                InterfaceIcon.SetButtonLabel(lifecycle[1], "Stop", "Stop");
+                InterfaceIcon.SetButtonLabel(lifecycle[1], InterfaceIcon.StopAction, "Stop");
                 InterfaceIcon.SetButtonLabel(lifecycle[2], "Refresh", "Restart");
                 foreach (var button in lifecycle)
                 {
@@ -1250,7 +1250,7 @@ internal sealed partial class DesktopApp
                     groupId is null ? "Start all" : "Start group",
                     async () => await runtime.StartFolderAsync(groupId)
                 );
-                AddLifecycleCommand("Stop", groupId is null ? "Stop all" : "Stop group", () => runtime.StopFolderAsync(groupId));
+                AddLifecycleCommand(InterfaceIcon.StopAction, groupId is null ? "Stop all" : "Stop group", () => runtime.StopFolderAsync(groupId));
                 AddLifecycleCommand("Refresh", "Restart active", async () => await runtime.RestartActiveAsync(groupId));
             }
 
@@ -1785,9 +1785,9 @@ internal sealed partial class DesktopApp
             ProcessState.Running => ("running", "StatusDot"),
             ProcessState.Completed => ("running", "Check"),
             ProcessState.WaitingAfterSuccess => ("waiting", "Pause"),
-            ProcessState.Preparing or ProcessState.AwaitingStartupKeyword or ProcessState.Processing or ProcessState.Stopping => (
+            ProcessState.Preparing or ProcessState.CleaningUp or ProcessState.WaitingForLock or ProcessState.AwaitingStartupKeyword or ProcessState.Processing or ProcessState.Stopping => (
                 "transition", "Refresh"),
-            ProcessState.Failed or ProcessState.WaitingAfterFailure or ProcessState.StartupTimedOut => ("failed", "Failure")
+            ProcessState.Failed or ProcessState.PreparationTimedOut or ProcessState.WaitingAfterFailure or ProcessState.StartupTimedOut => ("failed", "Failure")
         };
         if (!runApplication && RunSnapshot.GetScriptStatus(snapshot) is { } scriptStatus)
         {

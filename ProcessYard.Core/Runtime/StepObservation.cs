@@ -11,4 +11,9 @@ public sealed record StepObservation(
     DateTimeOffset? FinishedAt,
     int? ExitCode,
     bool HasOutput,
-    bool OutputTruncated);
+    bool OutputTruncated)
+{
+    public bool IsCleanup { get; init; }
+
+    public string? BlockingLockKeys { get; init; }
+}

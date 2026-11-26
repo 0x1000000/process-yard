@@ -53,6 +53,7 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
         var preparation = new PreparationFields(entry.PreparationSteps, defaultDirectory) { Margin = new Thickness(12) };
 
         var application = Section();
+        var cleanup = new PreparationFields(entry.CleanupSteps, defaultDirectory, cleanup: true) { Margin = new Thickness(12) };
         var run = new CheckBox { Content = "Run application", IsChecked = entry.RunApplication };
         application.Children.Add(FieldLabel.WithHelp(run, "Start the executable when you start this application."));
         var launch = entry.LaunchStep ?? new("launch", "Launch", null, [], WorkingDirectory: defaultDirectory);
@@ -207,10 +208,12 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
         watch.IsCheckedChanged += (_, _) => RefreshWatcher();
         RefreshWatcher();
 
-        string[] labels = ["General", "Preparation", "Launch", "Log Watcher"];
-        string[] icons = ["Element4", "Code", "Play", "DocumentText"];
-        Panel[] panels = [general, preparation, application, watcher];
+        string[] labels = ["General", "Preparation", "Launch", "Log Watcher", "Cleanup"];
+        string[] icons = ["Element4", "Code", "Play", "DocumentText", "Code"];
+        Panel[] panels = [general, preparation, application, watcher, cleanup];
         var sections = labels.Select((label, index) => Tab(label, panels[index])).ToArray();
+        var cleanupIndex = sections.Length - 1;
+        var withoutCleanup = sections[..cleanupIndex];
         var initial = panels.Select(panel => Inputs(panel).Select(InputValue).ToArray()).ToArray();
         var errors = new HashSet<int>();
         var fieldFeedback = new List<(int Section, FieldFeedback Feedback)>();
@@ -290,7 +293,7 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
         );
         for (var index = 0; index < panels.Length; index++)
         {
-            if (index == 1)
+            if (index == 1 || index == cleanupIndex)
             {
                 continue;
             }
@@ -316,7 +319,14 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
         preparation.Changed += () => SectionChanged(1);
         UpdateHeaders();
 
-        var tabs = new TabControl { ItemsSource = sections, SelectedIndex = 0 };
+        var tabs = new TabControl { ItemsSource = run.IsChecked == true ? sections : withoutCleanup, SelectedIndex = 0 };
+        cleanup.Changed += () => SectionChanged(cleanupIndex);
+        run.IsCheckedChanged += (_, _) =>
+        {
+            var selected = tabs.SelectedIndex;
+            tabs.ItemsSource = run.IsChecked == true ? sections : withoutCleanup;
+            tabs.SelectedIndex = selected == cleanupIndex && run.IsChecked != true ? 2 : Math.Max(0, selected);
+        };
         var message = new SelectableTextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var save = new Button { Content = "Save", IsDefault = true };
         this.BuildPage(originalId is null ? "Create application" : "Edit application", tabs, save, message);
@@ -374,6 +384,8 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
                     int.TryParse(retention.Text, out var dormantRetention) ? dormantRetention : log.RetainedLines,
                     Primary = primary.IsChecked == true
                 };
+                section = cleanupIndex;
+                var cleanupSteps = cleanup.Read();
                 var candidate = entry with
                 {
                     Id = CatalogIds.Qualify(groupNamespace, id.Text?.Trim() ?? ""),
@@ -382,6 +394,7 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
                     Url = Optional(url),
                     GroupBehavior = placement.Value,
                     PreparationSteps = steps,
+                    CleanupSteps = cleanupSteps,
                     RunApplication = running,
                     LaunchStep = launchDraft,
                     WatchLog = watching,
@@ -407,6 +420,7 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             {
                 int SectionFor(string field) => field.Contains("logWatch", StringComparison.OrdinalIgnoreCase) ? 3 :
                     field.Contains("preparation", StringComparison.OrdinalIgnoreCase) ? 1 :
+                    field.Contains("cleanupSteps", StringComparison.OrdinalIgnoreCase) ? (run.IsChecked == true ? cleanupIndex : 2) :
                     field.Contains("launch", StringComparison.OrdinalIgnoreCase) ||
                     field.EndsWith(".url", StringComparison.OrdinalIgnoreCase) ? 2 : 0;
 
@@ -421,7 +435,7 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             {
                 errors.Add(section);
                 UpdateHeaders();
-                tabs.SelectedIndex = section;
+                tabs.SelectedIndex = section == cleanupIndex && run.IsChecked != true ? 2 : section;
                 message.Text = exception.Message;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException
@@ -456,8 +470,10 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             {
                 var modified = !initial[index].SequenceEqual(Inputs(panels[index]).Select(InputValue));
                 var invalid = errors.Contains(index) || (index == 1 && preparation.HasVisitedErrors) ||
+                              (index == cleanupIndex && cleanup.HasVisitedErrors) ||
                               fieldFeedback.Any(item => item.Section == index && item.Feedback.HasError);
-                var count = index == 1 ? $" ({preparation.StepCount})" : "";
+                var count = index == 1 ? $" ({preparation.StepCount})" :
+                    index == cleanupIndex ? $" ({cleanup.StepCount})" : "";
                 var caption = labels[index] + count + (modified ? " *" : "") + (invalid ? " (error)" : "");
                 sections[index].Header = InterfaceIcon.Label(icons[index], caption);
                 Avalonia.Automation.AutomationProperties.SetName(sections[index], caption);

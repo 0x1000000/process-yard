@@ -44,7 +44,7 @@ internal static class RuntimeTools
         Create(RestartTool, "Restart an application or link.", ActionWaitSchema),
         Create(
             GetStepOutputTool,
-            "Read a page of retained step output. With lineRegex, scan from oldest to newest and return each matching line once. Continue with nextAfterSequence as afterSequence and newestSequence as throughSequence. An empty page can include a continuation cursor.",
+            "Read a page of retained preparation, launch, or cleanup step output. With lineRegex, scan from oldest to newest and return each matching line once. Continue with nextAfterSequence as afterSequence and newestSequence as throughSequence. An empty page can include a continuation cursor.",
             FormattableString.Invariant(
                 $$$"""{"{{{AutomationParameterNames.StepId}}}":{"type":"string"},"{{{AfterSequenceParameter}}}":{"type":"integer","minimum":0},"{{{ThroughSequenceParameter}}}":{"type":"integer","minimum":0,"description":"Optional inclusive endpoint for a filtered scan."},"{{{AutomationParameterNames.Limit}}}":{"type":"integer","minimum":{{{OutputReadLimits.MinLines}}},"maximum":{{{OutputReadLimits.MaxStepLines}}}},"{{{LineRegexParameter}}}":{{{RegexSchema}}}}"""
             ),
@@ -52,7 +52,7 @@ internal static class RuntimeTools
         ),
         Create(
             ClearStepOutputTool,
-            "Clear retained output from a step.",
+            "Clear retained output from a preparation, launch, or cleanup step.",
             $$$"""{"{{{AutomationParameterNames.StepId}}}":{"type":"string"}}""",
             AutomationParameterNames.StepId
         ),
@@ -74,7 +74,7 @@ internal static class RuntimeTools
         Create(GetLogFilePathTool, "Read the selected log path and watch status.", "{}"),
         Create(
             WaitForStatusTool,
-            "Wait for the first matching lifecycle transition.",
+            "Wait for the first matching lifecycle transition, including CleaningUp.",
             FormattableString.Invariant(
                 $$$"""{"{{{StatusesParameter}}}":{"type":"array","items":{"type":"string"},"minItems":1},"{{{AfterTransitionParameter}}}":{"type":"integer","minimum":0},"{{{TimeoutSecondsParameter}}}":{"type":"integer","minimum":0,"maximum":{{{MaxWaitSeconds}}}}}"""
             ),

@@ -132,6 +132,15 @@ internal sealed class SettingsPage : WorkspacePage
         automationFields.Children.Add(tokenRow);
         automationFields.Children.Add(FieldLabel.WithHelp(reveal, "Show the token on screen while this box is checked."));
 
+        var preparation = Section("Preparation");
+        var lockTimeout = Field(
+            preparation,
+            "Preparation lock timeout",
+            PreparationLockTimeout.Format(settings.PreparationLockTimeoutTenths),
+            "Maximum time a locked preparation may spend waiting and running, in HH:mm:ss.fff.",
+            required: true
+        );
+
         var retention = Section("Output retention");
         var lines = Field(
             retention,
@@ -199,6 +208,7 @@ internal sealed class SettingsPage : WorkspacePage
             token,
             lines,
             characters,
+            lockTimeout,
             loggingFields
         );
         save.Click += async (_, _) =>
@@ -228,6 +238,12 @@ internal sealed class SettingsPage : WorkspacePage
                 return;
             }
 
+            if (!PreparationLockTimeout.TryParse(lockTimeout.Text, out var lockTimeoutTenths))
+            {
+                status.Text = PreparationLockTimeout.ValidationMessage;
+                return;
+            }
+
             var catalogPath = definition.Text?.Trim();
             var candidate = new ManagerSettings(
                 automation.IsChecked == true,
@@ -243,7 +259,10 @@ internal sealed class SettingsPage : WorkspacePage
                     ? null
                     : catalogPath,
                 new(loggingEnabled.IsChecked == true, level, size, count)
-            );
+            )
+            {
+                PreparationLockTimeoutTenths = lockTimeoutTenths
+            };
             if (ManagerSettingsValidation.Validate(candidate) is { } error)
             {
                 logger?.LogWarning("Settings save rejected by profile validation");
@@ -268,6 +287,7 @@ internal sealed class SettingsPage : WorkspacePage
                         token,
                         lines,
                         characters,
+                        lockTimeout,
                         loggingFields
                     );
                 }

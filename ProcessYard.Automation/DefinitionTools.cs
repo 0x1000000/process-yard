@@ -12,6 +12,8 @@ internal static class DefinitionTools
 {
     private const string List = "list_definitions";
     private const string Get = "get_definition";
+    private const string StepFieldsDescription =
+        " Group and app preparationSteps and app cleanupSteps accept runCondition (OnSuccess, OnFailure, Always) and lockKeys (comma-separated identifiers matching [A-Za-z_][A-Za-z0-9_]*, acquired in Wait mode).";
     private const string Create = "create_definition";
     private const string Update = "update_definition";
     private const string Move = "move_definition";
@@ -42,19 +44,19 @@ internal static class DefinitionTools
         Describe(List, "List saved groups and entries in catalog order.", "", ""),
         Describe(
             Get,
-            "Read a saved definition by kind and ID.",
+            "Read a saved definition by kind and ID." + StepFieldsDescription,
             $$$""" "{{{KindParameter}}}","{{{AutomationParameterNames.Id}}}" """,
             IdentitySchema
         ),
         Describe(
             Create,
-            "Create a saved definition.",
+            "Create a saved definition." + StepFieldsDescription,
             $$$""" "{{{KindParameter}}}","{{{DefinitionParameter}}}" """,
             KindSchema + $$$""" ,"{{{DefinitionParameter}}}":{"type":"object"} """
         ),
         Describe(
             Update,
-            "Merge a partial update into the current saved definition.",
+            "Merge a partial update into the current saved definition. Supplied step arrays replace the saved arrays." + StepFieldsDescription,
             $$$""" "{{{KindParameter}}}","{{{AutomationParameterNames.Id}}}","{{{PatchParameter}}}" """,
             IdentitySchema + $$$""" ,"{{{PatchParameter}}}":{"type":"object"} """
         ),

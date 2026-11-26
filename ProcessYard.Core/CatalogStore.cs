@@ -262,6 +262,15 @@ public sealed class CatalogStore
                                         : step
                                 )
                                 .ToImmutableArray(),
+                        CleanupSteps
+                        = copy.CleanupSteps.IsDefault
+                            ? default
+                            : copy.CleanupSteps.Select(static step
+                                    => string.IsNullOrWhiteSpace(step.WorkingDirectory)
+                                        ? step with { WorkingDirectory = ConfigDirectoryToken }
+                                        : step
+                                )
+                                .ToImmutableArray(),
                         LaunchStep = copy.LaunchStep is { } launch && string.IsNullOrWhiteSpace(launch.WorkingDirectory)
                             ? launch with { WorkingDirectory = ConfigDirectoryToken }
                             : copy.LaunchStep
@@ -275,6 +284,15 @@ public sealed class CatalogStore
                         = copy.PreparationSteps.IsDefault
                             ? []
                             : copy.PreparationSteps.Select(step => step with
+                                    {
+                                        WorkingDirectory = this.ResolveSourcePath(entryId, step.WorkingDirectory)
+                                    }
+                                )
+                                .ToImmutableArray(),
+                        CleanupSteps
+                        = copy.CleanupSteps.IsDefault
+                            ? default
+                            : copy.CleanupSteps.Select(step => step with
                                     {
                                         WorkingDirectory = this.ResolveSourcePath(entryId, step.WorkingDirectory)
                                     }

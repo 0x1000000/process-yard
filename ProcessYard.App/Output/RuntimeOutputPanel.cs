@@ -54,7 +54,6 @@ internal sealed class RuntimeOutputPanel : UserControl
         ItemsPanel = new FuncTemplate<Panel?>(static () => new VirtualizingStackPanel()),
         Margin = new Thickness(OutputHorizontalPadding, OutputVerticalPadding)
     };
-    private readonly ToggleButton _selectText = new() { Content = "Select across lines" };
     private readonly Button _copySelected = new() { Content = "Copy selected", IsEnabled = false };
     private SelectableTextBlock? _selection;
     private readonly Grid _outputContent;
@@ -227,7 +226,6 @@ internal sealed class RuntimeOutputPanel : UserControl
         async Task SelectOutputAsync()
         {
             this._explicitSource |= !this._selectingDefault;
-            this._selectText.IsChecked = false;
             this.SetFollowing(true);
             await this.RefreshAsync(scrollToTail: true);
         }
@@ -262,11 +260,6 @@ internal sealed class RuntimeOutputPanel : UserControl
         var copyAll = new Button { Content = "Copy all" };
         DesktopApp.SetCommandHint(this._copySelected, "Select output text before copying.");
         DesktopApp.SetCommandHint(copyAll, "Copy all displayed output to the clipboard.");
-        DesktopApp.SetCommandHint(this._selectText, "Select a continuous range anywhere in the displayed output.");
-        this._selectText.IsCheckedChanged += (_, _) =>
-        {
-            this.UpdateText(this._scroll.Offset);
-        };
         this._copySelected.Click += async (_, _) => await CopyAsync(this._selection?.SelectedText);
         copyAll.Click += async (_, _) => await CopyAsync(
             this._displayedConsole ? AnsiOutputStyle.Strip(OutputText(this._displayedLines)) : OutputText(this._displayedLines)
@@ -298,7 +291,6 @@ internal sealed class RuntimeOutputPanel : UserControl
             {
                 this._source,
                 this._follow,
-                this._selectText,
                 this._copySelected,
                 copyAll,
                 this._clear
@@ -352,7 +344,7 @@ internal sealed class RuntimeOutputPanel : UserControl
 
     private Source? SelectedSource => this._outputTabs.SelectedIndex == 1 ? this._logSource : this._source.SelectedItem as Source;
 
-    private void UpdateConsoleSources(bool allowSourceChanges, bool initializing = false)
+    private void UpdateConsoleSources(bool allowSourceChanges, ProcessState? state = null, bool initializing = false)
     {
         var steps = this._readSteps();
         var sources = new Source[Math.Max(1, steps.Length)];
@@ -362,22 +354,33 @@ internal sealed class RuntimeOutputPanel : UserControl
         }
 
         var preparationNumber = 0;
+        var cleanupNumber = 0;
         var latestStartedIndex = -1;
         for (var index = 0; index < steps.Length; index++)
         {
             var step = steps[index];
-            var prefix = step.IsLaunch ? "Main run" : $"Prep {++preparationNumber}";
-            sources[index] = new Source(step.Id, $"{prefix} · {step.Name}");
+            var prefix = step.IsLaunch ? "Main run" : step.IsCleanup ? $"Cleanup {++cleanupNumber}" : $"Prep {++preparationNumber}";
+            var label = step.State is ProcessState.WaitingForLock or ProcessState.PreparationTimedOut
+                ? $"{prefix} · {step.Name} · {RuntimeStatusLabels.GetLabel(step.State)}"
+                : $"{prefix} · {step.Name}";
+            sources[index] = new Source(step.Id, label);
             if (step.StartedAt is { } startedAt && (latestStartedIndex < 0 || startedAt >= steps[latestStartedIndex].StartedAt))
             {
                 latestStartedIndex = index;
             }
         }
 
-        var sourcesChanged = !this._source.Items.OfType<Source>().SequenceEqual(sources);
+        var previousSources = this._source.Items.OfType<Source>();
+        var sourcesChanged = !previousSources.SequenceEqual(sources);
         if (sourcesChanged && !allowSourceChanges)
         {
-            return;
+            if (!previousSources.Select(static source => source.StepId)
+                    .SequenceEqual(sources.Select(static source => source.StepId), StringComparer.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            sourcesChanged = false;
         }
 
         if (latestStartedIndex >= 0 && steps[latestStartedIndex] is { StartedAt: { } started } latest)
@@ -408,7 +411,9 @@ internal sealed class RuntimeOutputPanel : UserControl
 
         if (selected < 0 && sources.Length > 0)
         {
-            selected = Math.Max(0, Array.FindLastIndex(steps, static step => step.HasOutput));
+            selected = state is null or ProcessState.Stopped or ProcessState.Completed or ProcessState.Failed
+                ? Math.Max(0, Array.FindLastIndex(steps, static step => step.HasOutput))
+                : Math.Max(0, latestStartedIndex);
         }
 
         if (!sourcesChanged && selected == this._source.SelectedIndex)
@@ -458,7 +463,7 @@ internal sealed class RuntimeOutputPanel : UserControl
             }
 
             // Keep the previous run's sources after a definition edit until another run starts.
-            this.UpdateConsoleSources(allowSourceChanges: newRun);
+            this.UpdateConsoleSources(allowSourceChanges: newRun, state: view.Snapshot?.State);
             if (this.SelectedSource is not { } selected)
             {
                 return;
@@ -500,12 +505,21 @@ internal sealed class RuntimeOutputPanel : UserControl
         var stateLabel = snapshot is null ? "Application unavailable" : RuntimeStatusLabels.GetLabel(snapshot.State);
         this._status.Text = view.Error ??
                             (snapshot?.Failure is { } failure ? $"{stateLabel} · {failure}" : snapshot?.Activity ?? stateLabel);
+        var waitingStep = this._readSteps().FirstOrDefault(static step => step.State == ProcessState.WaitingForLock);
+        if (view.Error is null && waitingStep is not null)
+        {
+            var label = RuntimeStatusLabels.GetLabel(waitingStep.State);
+            this._status.Text = string.IsNullOrEmpty(waitingStep.BlockingLockKeys)
+                ? $"{waitingStep.Name} · {label}"
+                : $"{waitingStep.Name} · {label} ({waitingStep.BlockingLockKeys})";
+        }
+
         if (!this._target.RunApplication && snapshot is { ScriptResult: not ScriptRunResult.NotRun })
         {
             this._status.Text += $" · Last script run: {RuntimeStatusLabels.GetLabel(snapshot.ScriptResult)}";
         }
 
-        if (view.Error is null &&
+        if (view.Error is null && waitingStep is null &&
             RuntimeStatusLabels.ElapsedText(view.Runtime, snapshot, this._target.RunApplication) is { } elapsed)
         {
             this._status.Text += $" · {elapsed}";
@@ -621,7 +635,7 @@ internal sealed class RuntimeOutputPanel : UserControl
         var lines = this._displayedLines;
         var stdout = this._displayedConsole ? new AnsiOutputStyle(OutputForeground) : null;
         var stderr = this._displayedConsole ? new AnsiOutputStyle(ErrorForeground) : null;
-        if (lines.Length == 0 || this._selectText.IsChecked == true)
+        if (lines.Length == 0)
         {
             var text = this.CreateText(new(lines, 0, lines.Length, stdout, stderr));
             text.Margin = this._chunks.Margin;

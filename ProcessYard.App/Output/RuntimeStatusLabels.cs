@@ -6,9 +6,9 @@ namespace ProcessYard.App.Output;
 internal static class RuntimeStatusLabels
 {
     internal static bool HasLiveElapsedTime(RunSnapshot snapshot, bool runApplication)
-        => runApplication
+        => snapshot.State != ProcessState.WaitingForLock && (runApplication
             ? snapshot.IsScheduled || snapshot.State == ProcessState.Preparing
-            : !snapshot.IsScheduled && !snapshot.CanStart && snapshot.StartedAt.HasValue && !snapshot.FinishedAt.HasValue;
+            : !snapshot.IsScheduled && !snapshot.CanStart && snapshot.StartedAt.HasValue && !snapshot.FinishedAt.HasValue);
 
     internal static string? ElapsedText(RuntimeManager? runtime, RunSnapshot? snapshot, bool runApplication)
     {
@@ -41,6 +41,9 @@ internal static class RuntimeStatusLabels
     internal static string GetLabel(ProcessState state) => state switch
     {
         ProcessState.Stopped => "Stopped",
+        ProcessState.CleaningUp => "Cleaning up",
+        ProcessState.PreparationTimedOut => "Timed out",
+        ProcessState.WaitingForLock => "Waiting for lock",
         ProcessState.Preparing => "Preparing",
         ProcessState.AwaitingStartupKeyword => "Awaiting startup keyword",
         ProcessState.Running => "Running",

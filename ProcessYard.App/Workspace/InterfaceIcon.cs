@@ -9,6 +9,8 @@ namespace ProcessYard.App.Workspace;
 
 internal static class InterfaceIcon
 {
+    internal const string StopAction = "StopAction";
+
     internal static ContentControl Create(string key)
     {
         var icon = new ContentControl { VerticalAlignment = VerticalAlignment.Center };
