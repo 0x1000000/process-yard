@@ -83,11 +83,13 @@ internal sealed class ShutdownPipe : IDisposable
                 var request = new byte[1];
                 while (true)
                 {
+                    // Keep accepting shutdown requests independently of the desktop dispatcher.
                     await pipe.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
                     try
                     {
                         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                         timeout.CancelAfter(TimeSpan.FromSeconds(RequestTimeoutSeconds));
+                        // Validate the request on the pipe worker. The shutdown callback posts to the UI thread.
                         if (await pipe.ReadAsync(request, timeout.Token).ConfigureAwait(false) == 1 &&
                             request[0] == ShutdownRequest && IsMatchingClient(pipe, elevated))
                         {

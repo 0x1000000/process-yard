@@ -96,16 +96,45 @@ internal abstract class WorkspacePage : UserControl
         };
     }
 
-    protected void TrackChanges(params Control[] sections)
+    protected void TrackChanges(params Control[] sections) => this.TrackChanges(null, sections);
+
+    // Capture the baseline when Save is clicked and adopt it only after persistence succeeds.
+    protected Func<Action> TrackChanges(Action? changed, params Control[] sections)
     {
         var original = Capture();
         this._hasChanges = () => !Capture().SequenceEqual(original);
+        if (changed is not null)
+        {
+            foreach (var control in Controls())
+            {
+                control.PropertyChanged += (_, args) =>
+                {
+                    if (args.Property == TextBox.TextProperty || args.Property == CheckBox.IsCheckedProperty ||
+                        args.Property == ComboBox.SelectedItemProperty)
+                    {
+                        changed();
+                    }
+                };
+            }
+        }
 
-        (Control, object?)[] Capture()
+        return () =>
+        {
+            var submitted = Capture();
+            return () =>
+            {
+                original = submitted;
+                changed?.Invoke();
+            };
+        };
+
+        IEnumerable<Control> Controls()
             => sections.SelectMany(static section => section.GetSelfAndLogicalDescendants())
                 .OfType<Control>()
-                .Where(static control => control is TextBox or CheckBox or ComboBox)
-                .Select(static control => (control, control switch
+                .Where(static control => control is TextBox or CheckBox or ComboBox);
+
+        (Control, object?)[] Capture()
+            => Controls().Select(static control => (control, control switch
                     {
                         TextBox text => (object?)text.Text,
                         CheckBox check => check.IsChecked,

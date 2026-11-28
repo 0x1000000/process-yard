@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Threading;
 using Microsoft.Extensions.Logging;
 using ProcessYard.App.Editors;
 using ProcessYard.App.Hosting;
@@ -31,7 +32,7 @@ internal sealed class SettingsPage : WorkspacePage
         Func<ManagerSettings, Task<string?>> saveSettings,
         string? logDirectory = null,
         ILogger<SettingsPage>? logger = null,
-        McpServerStatus? mcpStatus = null)
+        McpServer? mcp = null)
     {
         var page = new StackPanel { Spacing = 18 };
         var scroller = new ScrollViewer { Content = page };
@@ -68,8 +69,87 @@ internal sealed class SettingsPage : WorkspacePage
         Grid.SetColumn(browse, 1);
         catalog.Children.Add(fileRow);
         var automationFields = Section("Local automation (MCP)");
-        var automation = new CheckBox { Content = "Enable local automation", IsChecked = settings.AutomationEnabled };
-        automationFields.Children.Add(FieldLabel.WithHelp(automation, "Allow local clients to connect to the MCP endpoint."));
+        var automation = new CheckBox { Content = "Start MCP when ProcessYard launches", IsChecked = settings.AutomationEnabled };
+        automationFields.Children.Add(FieldLabel.WithHelp(automation, "Apply this preference by saving and restarting ProcessYard."));
+        var savedSettings = settings;
+        Action? refreshMcpControls = null;
+        if (mcp is not null)
+        {
+            var start = new Button { Content = "Start MCP" };
+            var stop = new Button { Content = "Stop MCP" };
+            var listenerStatus = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+            var copySessionToken = ClipboardButton.Create(
+                "Copy session bearer token",
+                "Copy the temporary Authorization header value for this administrator session.",
+                () => mcp.SessionToken is { } credential ? $"{BearerScheme} {credential}" : null
+            );
+            var listenerHint = new TextBlock { Classes = { "secondary" }, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+            automationFields.Children.Add(new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children = { start, stop, listenerStatus }
+            });
+            automationFields.Children.Add(listenerHint);
+            var sessionTokenNotice = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children =
+                {
+                    copySessionToken,
+                    new TextBlock
+                    {
+                        Text = "Copy the temporary bearer token for this administrator session.",
+                        VerticalAlignment = VerticalAlignment.Center,
+                        TextWrapping = Avalonia.Media.TextWrapping.Wrap
+                    }
+                }
+            };
+            automationFields.Children.Add(sessionTokenNotice);
+            start.Click += async (_, _) =>
+            {
+                if (!this.HasChanges && !this.IsSaving && !mcp.IsChanging)
+                {
+                    await mcp.StartAsync(savedSettings);
+                }
+            };
+            stop.Click += async (_, _) =>
+            {
+                if (!this.HasChanges && !this.IsSaving && !mcp.IsChanging)
+                {
+                    await mcp.StopAsync();
+                }
+            };
+            refreshMcpControls = RefreshListener;
+            this.AttachedToVisualTree += (_, _) =>
+            {
+                mcp.Changed += ServerChanged;
+                RefreshListener();
+            };
+            this.DetachedFromVisualTree += (_, _) => mcp.Changed -= ServerChanged;
+            RefreshListener();
+
+            void ServerChanged() => Dispatcher.UIThread.Post(RefreshListener);
+
+            void RefreshListener()
+            {
+                var state = mcp.Status.State;
+                var canControlListener = !this.HasChanges && !this.IsSaving;
+                start.IsVisible = stop.IsVisible = canControlListener;
+                listenerHint.Text = this.IsSaving ? "Saving settings…"
+                    : this.HasChanges ? "Save or undo your changes to use the MCP controls."
+                    : mcp.HasPendingListenerSettings(savedSettings) ? "Stop and start MCP to apply the saved connection settings."
+                    : null;
+                listenerHint.IsVisible = listenerHint.Text is not null;
+                start.IsEnabled = !mcp.IsChanging && state != McpListenerState.Listening;
+                stop.IsEnabled = !mcp.IsChanging && state == McpListenerState.Listening;
+                listenerStatus.Text = mcp.IsChanging ? "Updating…" : McpServerStatus.Label(state);
+                sessionTokenNotice.IsVisible = mcp.SessionToken is not null;
+            }
+        }
+
+        var mcpStatus = mcp?.Status;
         var hasBinding = ManagerSettingsValidation.TryGetBinding(settings.Binding, out var address, out var savedPort);
         var loopback = address ?? IPAddress.Loopback;
         var port = new TextBox
@@ -81,7 +161,7 @@ internal sealed class SettingsPage : WorkspacePage
         automationFields.Children.Add(new FieldLabel(
             port,
             "MCP TCP port",
-            "The TCP port for the local MCP endpoint. Changes apply after restart.",
+            "The TCP port for the local MCP endpoint. The listener uses the saved port the next time it starts.",
             required: true
         ));
         var host = loopback.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{loopback}]" : loopback.ToString();
@@ -153,7 +233,7 @@ internal sealed class SettingsPage : WorkspacePage
         var separator = new TextBlock { Text = ":", VerticalAlignment = VerticalAlignment.Center };
         var token = new TextBox { Text = settings.Token ?? "", PasswordChar = '*' };
         automationFields.Children.Add(
-            new FieldLabel(token, "Bearer token", "The secret local clients use to authenticate.", required: true)
+            new FieldLabel(token, "Bearer token", "The saved credential for sessions running without administrator privileges.", required: true)
         );
         var copyToken = ClipboardButton.Create(
             "Copy bearer token",
@@ -263,7 +343,8 @@ internal sealed class SettingsPage : WorkspacePage
         var status = new SelectableTextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var save = new Button { Content = "Save", IsDefault = true };
         this.BuildPage("Settings", scroller, save, status, isRootPage: true);
-        this.TrackChanges(
+        var captureSaveBaseline = this.TrackChanges(
+            refreshMcpControls,
             definition,
             automation,
             port,
@@ -275,6 +356,11 @@ internal sealed class SettingsPage : WorkspacePage
         );
         save.Click += async (_, _) =>
         {
+            if (this.IsSaving)
+            {
+                return;
+            }
+
             if (!TryGetPort(out var mcpPort))
             {
                 status.Text = InvalidMcpPort;
@@ -338,26 +424,20 @@ internal sealed class SettingsPage : WorkspacePage
                 return;
             }
 
+            var acceptSavedBaseline = captureSaveBaseline();
             this.IsSaving = true;
+            refreshMcpControls?.Invoke();
             save.IsEnabled = false;
             regenerate.IsEnabled = false;
             try
             {
                 var saveError = await saveSettings(candidate);
                 reveal.IsChecked = false;
-                status.Text = saveError ?? "Settings saved. Restart ProcessYard to apply them.";
+                status.Text = saveError ?? "Settings saved. Restart ProcessYard to apply settings outside the MCP connection.";
                 if (saveError is null)
                 {
-                    this.TrackChanges(
-                        definition,
-                        automation,
-                        port,
-                        token,
-                        lines,
-                        characters,
-                        lockTimeout,
-                        loggingFields
-                    );
+                    savedSettings = candidate;
+                    acceptSavedBaseline();
                 }
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -367,6 +447,7 @@ internal sealed class SettingsPage : WorkspacePage
             finally
             {
                 this.IsSaving = false;
+                refreshMcpControls?.Invoke();
                 save.IsEnabled = true;
                 regenerate.IsEnabled = true;
             }

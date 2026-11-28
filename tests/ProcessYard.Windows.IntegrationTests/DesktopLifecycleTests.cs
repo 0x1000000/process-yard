@@ -58,7 +58,7 @@ public sealed class DesktopLifecycleTests
             var session = ManagerSession.OpenAsync(directory.FullName, new WindowsProcessRunner(executable))
                 .GetAwaiter()
                 .GetResult();
-            owner = new ManagerOwner(session, null, new());
+            owner = new ManagerOwner(session, new McpServer(session, static () => { }, Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance, elevated: false));
             var launch = new Launch(
                 "launch",
                 "Launch",
@@ -627,16 +627,16 @@ public sealed class DesktopLifecycleTests
         reveal.IsChecked = true;
         Assert.True(bearer.RevealPassword);
 
-        var binding = Field("Automation binding");
-        binding.Text = "http://0.0.0.0:5189";
+        var port = Field("MCP TCP port");
+        port.Text = "";
         Click(settings, "Save");
-        await WaitUntilAsync(() => HasStatus("Enter an HTTP binding on a numeric loopback address, including its port."), token);
+        await WaitUntilAsync(() => HasStatus("Enter a whole TCP port number from 1 through 65535."), token);
         Assert.Equal(original, await File.ReadAllBytesAsync(settingsPath, token));
 
         const string updatedBinding = "http://127.0.0.1:5190";
-        binding.Text = updatedBinding;
+        port.Text = "5190";
         Click(settings, "Save");
-        await WaitUntilAsync(() => HasStatus("Settings saved. Restart ProcessYard to apply them."), token);
+        await WaitUntilAsync(() => HasStatus("Settings saved. Restart ProcessYard to apply settings outside the MCP connection."), token);
         Assert.False(bearer.RevealPassword);
         Assert.Equal(updatedBinding, (await ManagerSettingsStore.OpenAsync(settingsPath)).Binding);
         Assert.Equal(ManagerSettings.DefaultBinding, initial.Binding);

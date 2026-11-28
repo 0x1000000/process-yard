@@ -5,7 +5,6 @@ using ProcessYard.App.DebugUi;
 #endif
 using ProcessYard.App.Hosting;
 using ProcessYard.App.Settings;
-using ProcessYard.Automation;
 using ProcessYard.Core;
 using ProcessYard.Core.Runtime;
 using ProcessYard.Windows;
@@ -87,7 +86,7 @@ internal static class Program
                     defaultCatalogPath,
                     legacyCatalogPaths,
                     RequestShutdown,
-                    elevatedStartup,
+                    elevatedStartup || SignInStartup.IsProcessElevated(),
                     logging,
 #if DEBUG
                     isolatedProfile: debugUi is not null
@@ -186,7 +185,7 @@ internal static class Program
         string defaultCatalogPath,
         IReadOnlyList<string> legacyCatalogPaths,
         Action shutdown,
-        bool elevatedStartup,
+        bool elevated,
         DesktopLogging logging,
         bool isolatedProfile)
     {
@@ -208,46 +207,16 @@ internal static class Program
                 logging.Apply(settings.InternalLogging);
             }
         );
-        // The ordinary profile's MCP token can be read without administrator privileges.
-        var settings = elevatedStartup ? session.Settings with { AutomationEnabled = false } : session.Settings;
-        var mcpStatus = new McpServerStatus(settings.Binding);
-        var interactions = settings.AutomationEnabled
-            ? new McpInteractionLog(settings.RetainedLines, settings.RetainedCharacters)
-            : null;
+        var mcp = new McpServer(session, shutdown, logging.Factory, elevated);
         try
         {
-            var logger = logging.Factory.CreateLogger(typeof(Program).FullName!);
-            logger.LogDebug("Configuring local automation with enabled state {Enabled}", settings.AutomationEnabled);
-            Microsoft.AspNetCore.Builder.WebApplication? automation = null;
-            if (settings.AutomationEnabled)
-            {
-                try
-                {
-                    automation = await AutomationHost.StartAsync(
-                        session.Catalog,
-                        settings,
-                        session.Runtime,
-                        shutdown,
-                        interactions,
-                        logging.Factory,
-                        mcpStatus.CountRequest
-                    );
-                    mcpStatus.State = McpListenerState.Listening;
-                }
-                catch (Exception exception) when (
-                    exception is IOException or System.Net.Sockets.SocketException &&
-                    McpServerStatus.IsPortError(exception))
-                {
-                    mcpStatus.State = McpListenerState.PortError;
-                    logger.LogError("MCP could not listen on TCP port {Port} ({ErrorCode})",
-                        mcpStatus.Endpoint?.Port, exception.HResult);
-                }
-            }
-            logger.LogInformation("Desktop manager started");
-            return new(session, automation, interactions, mcpStatus, logging.Factory);
+            await mcp.StartAutomaticallyAsync();
+            logging.Factory.CreateLogger(typeof(Program).FullName!).LogInformation("Desktop manager started");
+            return new(session, mcp);
         }
         catch
         {
+            await mcp.DisposeAsync();
             await session.DisposeAsync();
             throw;
         }

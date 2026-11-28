@@ -196,13 +196,15 @@ public static class AutomationHost
 
         try
         {
-            await app.StartAsync();
+            // Desktop shutdown can wait for startup, so return the started host without resuming on the UI thread.
+            await app.StartAsync().ConfigureAwait(false);
             logger?.LogInformation("Local automation started");
             return app;
         }
         catch
         {
-            await app.DisposeAsync();
+            // Release a failed host and propagate the startup error even if the UI dispatcher has stopped.
+            await app.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }

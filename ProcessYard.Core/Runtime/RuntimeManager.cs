@@ -1155,14 +1155,15 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                     },
                     token
                 );
-                this._logger?.Log(
-                    exit == 0 ? LogLevel.Information : LogLevel.Warning,
-                    "Managed process exited for {TargetId} with code {ExitCode}, PID {ProcessId}, after {ElapsedMilliseconds:F1} ms",
-                    entry.Id,
-                    exit,
-                    target.Snapshot.ProcessId,
-                    Stopwatch.GetElapsedTime(started).TotalMilliseconds
-                );
+                if (exit == 0)
+                {
+                    this._logger?.LogInformation(
+                        "Managed process exited for {TargetId}, PID {ProcessId}, after {ElapsedMilliseconds:F1} ms",
+                        entry.Id,
+                        target.Snapshot.ProcessId,
+                        Stopwatch.GetElapsedTime(started).TotalMilliseconds
+                    );
+                }
             }
             finally
             {
@@ -1204,7 +1205,6 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                     {
                         if (target.Snapshot.State == ProcessState.AwaitingStartupKeyword)
                         {
-                            this._logger?.LogWarning("Readiness timed out for {TargetId}", entry.Id);
                             const string Failure = "The startup keyword was not observed before the deadline.";
                             launchRun.Append(OutputStream.Manager, Failure);
                             this.Publish(target, ProcessState.StartupTimedOut);
@@ -1242,12 +1242,15 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                 run.StopFailure = exception.Message;
             }
 
-            this._logger?.LogError(
-                "Execution failed for {TargetId} ({ErrorType}, {ErrorCode})",
-                entry.Id,
-                exception.GetType().Name,
-                exception.HResult
-            );
+            if (exception is not ManagedProcessStartException)
+            {
+                this._logger?.LogError(
+                    "Execution failed for {TargetId} ({ErrorType}, {ErrorCode})",
+                    entry.Id,
+                    exception.GetType().Name,
+                    exception.HResult
+                );
+            }
             if (processExit is { } exit)
             {
                 Finish(exit == 0 ? ProcessState.Completed : ProcessState.Failed, exit, processFailure);
@@ -1391,16 +1394,13 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             var resolved = this.catalog.ResolvePreparation(ownerId, definition);
             exit = await Task.Run(() => this.runner.PrepareAsync(resolved, step.Append, executionToken), executionToken);
             deadline?.Token.ThrowIfCancellationRequested();
-            this._logger?.Log(
-                exit is null or 0 ? LogLevel.Information : LogLevel.Warning,
-                "Preparation finished for {TargetId}, step {StepId}, with code {ExitCode}",
-                ownerId,
-                definition.Id,
-                exit
-            );
             if (exit is not (null or 0))
             {
                 diagnostic = $"Preparation step '{definition.Name}' exited with code {exit}.";
+            }
+            else
+            {
+                this._logger?.LogInformation("Preparation finished for {TargetId}, step {StepId}", ownerId, definition.Id);
             }
 
             state = exit is null or 0 ? ProcessState.Completed : ProcessState.Failed;
@@ -1418,8 +1418,6 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             exit = null;
             var duration = PreparationLockTimeout.Format(this.settings.PreparationLockTimeoutTenths);
             diagnostic = $"Preparation step '{definition.Name}' timed out after {duration}.";
-            this._logger?.LogWarning(
-                "Preparation timed out for {TargetId}, step {StepId}, after {Duration}", ownerId, definition.Id, duration);
             return (null, diagnostic);
         }
         catch (Exception exception)

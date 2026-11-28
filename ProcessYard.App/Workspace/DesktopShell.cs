@@ -15,7 +15,7 @@ internal sealed partial class DesktopShell : UserControl
 
     private readonly (Button Button, string Theme)[] _themeButtons;
 
-    internal DesktopShell(McpServerStatus? mcpStatus)
+    internal DesktopShell(McpServer? mcp)
     {
         this.InitializeComponent();
         DesktopApp.SetCommandHint(this.AppsButton, "Show the application catalog and runtime details.");
@@ -32,29 +32,45 @@ internal sealed partial class DesktopShell : UserControl
         DesktopApp.SetCommandHint(this.WarmLightTheme, "Switch to the Warm Light theme.");
         DesktopApp.SetCommandHint(this.DarkTheme, "Switch to the Dark theme.");
 
-        this.McpEndpoint.Text = $"MCP Server (TCP Port: {mcpStatus?.Endpoint?.Port.ToString() ?? "—"})";
-#pragma warning disable CS8524 // The desktop startup assigns only named listener states.
-        var (status, brush) = (mcpStatus?.State ?? McpListenerState.Disabled) switch
-        {
-            McpListenerState.Listening => ("Listening", "YardPositive"),
-            McpListenerState.PortError => ("Port Error", "YardDanger"),
-            McpListenerState.Disabled => ("Disabled", "YardMuted")
-        };
-#pragma warning restore CS8524
-        this.McpStatusText.Text = status;
-        this.McpStatusDot.Bind(Avalonia.Controls.Shapes.Shape.FillProperty, this.GetResourceObservable(brush));
-
-        RefreshCount();
-        if (mcpStatus?.State == McpListenerState.Listening)
+        var mcpStatus = mcp?.Status;
+        IDisposable? statusBinding = null;
+        if (mcp is not null)
         {
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(McpCountRefreshMilliseconds) };
             timer.Tick += (_, _) => RefreshCount();
             this.AttachedToVisualTree += (_, _) =>
             {
-                RefreshCount();
+                mcp.Changed += ServerChanged;
+                RefreshServer();
                 timer.Start();
             };
-            this.DetachedFromVisualTree += (_, _) => timer.Stop();
+            this.DetachedFromVisualTree += (_, _) =>
+            {
+                mcp.Changed -= ServerChanged;
+                timer.Stop();
+            };
+        }
+
+        RefreshServer();
+
+        void ServerChanged() => Dispatcher.UIThread.Post(RefreshServer);
+
+        void RefreshServer()
+        {
+            this.McpEndpoint.Text = $"MCP Server (TCP Port: {mcpStatus?.Endpoint?.Port.ToString() ?? "—"})";
+            var state = mcpStatus?.State ?? McpListenerState.Disabled;
+#pragma warning disable CS8524 // The server assigns only named listener states.
+            var brush = state switch
+            {
+                McpListenerState.Listening => "YardPositive",
+                McpListenerState.PortError => "YardDanger",
+                McpListenerState.Disabled => "YardMuted"
+            };
+#pragma warning restore CS8524
+            this.McpStatusText.Text = mcp?.IsChanging == true ? "Updating…" : McpServerStatus.Label(state);
+            statusBinding?.Dispose();
+            statusBinding = this.McpStatusDot.Bind(Avalonia.Controls.Shapes.Shape.FillProperty, this.GetResourceObservable(brush));
+            RefreshCount();
         }
 
         void RefreshCount() => this.McpRequestCount.Text = $"Session requests: {mcpStatus?.Requests ?? 0}";

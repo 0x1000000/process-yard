@@ -8,16 +8,29 @@ internal sealed class McpServerStatus(string binding)
 {
     private long _requests;
 
-    internal IPEndPoint? Endpoint { get; } =
-        ManagerSettingsValidation.TryGetBinding(binding, out var address, out var port) && address is not null
-            ? new(address, port)
-            : null;
+    internal IPEndPoint? Endpoint { get; private set; } = ParseEndpoint(binding);
+
+    internal void SetBinding(string binding) => this.Endpoint = ParseEndpoint(binding);
 
     internal McpListenerState State { get; set; }
 
     internal long Requests => Interlocked.Read(ref this._requests);
 
     internal void CountRequest() => Interlocked.Increment(ref this._requests);
+
+#pragma warning disable CS8524 // The server assigns only named listener states.
+    internal static string Label(McpListenerState state) => state switch
+    {
+        McpListenerState.Listening => "Listening",
+        McpListenerState.PortError => "Port Error",
+        McpListenerState.Disabled => "Disabled"
+    };
+#pragma warning restore CS8524
+
+    private static IPEndPoint? ParseEndpoint(string binding) =>
+        ManagerSettingsValidation.TryGetBinding(binding, out var address, out var port) && address is not null
+            ? new(address, port)
+            : null;
 
     internal static bool IsPortError(Exception exception) =>
         exception is SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse or SocketError.AccessDenied

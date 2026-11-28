@@ -19,6 +19,7 @@ public sealed class WindowsProcessRunner : IProcessRunner
     private const int AccessDeniedError = 5;
     private const int BadExecutableFormatError = 193;
     private const int ExecutableMachineMismatchError = 216;
+    private const int InvalidDirectoryError = 267;
     private const string ConsoleEncodingValue = "console";
     private static readonly TimeSpan GracePeriod = TimeSpan.FromSeconds(3);
     private readonly string? consoleBreakHelper;
@@ -122,7 +123,7 @@ public sealed class WindowsProcessRunner : IProcessRunner
         CancellationToken cancellationToken)
         => this.LaunchWithProcessIdAsync(launch, _ => started(), output, cancellationToken);
 
-    public Task<int> LaunchWithProcessIdAsync(
+    public async Task<int> LaunchWithProcessIdAsync(
         Launch launch,
         Action<int?> started,
         Action<OutputStream, string> output,
@@ -176,14 +177,15 @@ public sealed class WindowsProcessRunner : IProcessRunner
             }
         }
 
-        return this.RunAsync(
-            start,
-            launch.Shutdown,
-            started,
-            output,
-            cancellationToken,
-            batch
-        );
+        try
+        {
+            return await this.RunAsync(start, launch.Shutdown, started, output, cancellationToken, batch);
+        }
+        catch (ProcessCreationException exception) when (!batch && IsExternalStartFailure(exception))
+        {
+            // Only classify clear errors from the configured executable or directory. Batch launch uses our command wrapper.
+            throw new ManagedProcessStartException(exception.Message, exception);
+        }
     }
 
     internal async Task<(Version? Version, string? Failure)> ProbePowerShellAsync(string executable)
@@ -239,6 +241,10 @@ public sealed class WindowsProcessRunner : IProcessRunner
             return (null, DescribeProcessFailure(exception));
         }
     }
+
+    private static bool IsExternalStartFailure(Win32Exception exception) =>
+        exception.NativeErrorCode is FileNotFoundError or PathNotFoundError or
+            BadExecutableFormatError or ExecutableMachineMismatchError or InvalidDirectoryError;
 
     private static string DescribeLaunchFailure(
         string executable,

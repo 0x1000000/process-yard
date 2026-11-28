@@ -80,6 +80,11 @@ internal sealed class PowerShellLocator(
 
             var (version, failure) = await probe(legacyExecutable);
             AddDiagnostic(failures, legacyExecutable, failure);
+            if (version is null)
+            {
+                logger?.LogError("ProcessYard could not find a usable PowerShell executable");
+            }
+
             return new(version is null ? null : legacyExecutable, failures.AsReadOnly(), null);
         }
 

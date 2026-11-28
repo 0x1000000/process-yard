@@ -1,23 +1,13 @@
-using Microsoft.AspNetCore.Builder;
-using Microsoft.Extensions.Logging;
-using ProcessYard.Automation;
 using ProcessYard.Core;
 using ProcessYard.Core.Runtime;
 
 namespace ProcessYard.App.Hosting;
 
-internal sealed class ManagerOwner(
-    ManagerSession session,
-    WebApplication? automation,
-    McpInteractionLog? interactions,
-    McpServerStatus mcpStatus,
-    ILoggerFactory? logging = null) : IAsyncDisposable
+internal sealed class ManagerOwner(ManagerSession session, McpServer mcp) : IAsyncDisposable
 {
     private Task? _disposal;
 
-    internal McpInteractionLog? Interactions { get; } = interactions;
-
-    internal McpServerStatus McpStatus { get; } = mcpStatus;
+    internal McpServer Mcp { get; } = mcp;
 
     internal CatalogStore Catalog => session.Catalog;
 
@@ -37,15 +27,11 @@ internal sealed class ManagerOwner(
     {
         try
         {
-            await session.DisposeAsync();
+            await this.Mcp.DisposeAsync();
         }
         finally
         {
-            if (automation is not null)
-            {
-                await automation.DisposeAsync();
-                logging?.CreateLogger(typeof(AutomationHost).FullName!).LogInformation("Local automation stopped");
-            }
+            await session.DisposeAsync();
         }
     }
 }

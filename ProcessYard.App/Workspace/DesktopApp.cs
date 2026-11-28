@@ -127,7 +127,7 @@ internal sealed partial class DesktopApp(
             }
 
             _ = new PointerHints(window);
-            var shell = new DesktopShell(owner?.McpStatus);
+            var shell = new DesktopShell(owner?.Mcp);
             this._shell = shell;
             this.SetDashboard(this.BuildDashboard(window, owner?.Catalog, owner?.Applications));
             shell.Page = this._dashboard;
@@ -313,7 +313,7 @@ internal sealed partial class DesktopApp(
                 appearanceFields.Children.Add(
                     FieldLabel.WithHelp(notificationsField, "Show desktop notifications for application lifecycle events.")
                 );
-                if (owner?.Interactions is { } interactions)
+                if (owner?.Mcp.Interactions is { } interactions)
                 {
                     appearanceFields.Children.Add(
                         Command(
@@ -353,7 +353,7 @@ internal sealed partial class DesktopApp(
                         },
                         logging?.DirectoryPath,
                         logging?.Factory.CreateLogger<SettingsPage>(),
-                        owner?.McpStatus
+                        owner?.Mcp
                     ),
                     settings: true
                 );
