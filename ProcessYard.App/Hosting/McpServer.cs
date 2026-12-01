@@ -11,8 +11,7 @@ namespace ProcessYard.App.Hosting;
 internal sealed class McpServer(
     ManagerSession session,
     Action shutdown,
-    ILoggerFactory logging,
-    bool elevated) : IAsyncDisposable
+    ILoggerFactory logging) : IAsyncDisposable
 {
     private readonly SemaphoreSlim _transition = new(1);
     private readonly ILogger<McpServer> _logger = logging.CreateLogger<McpServer>();
@@ -26,13 +25,11 @@ internal sealed class McpServer(
 
     internal McpInteractionLog Interactions { get; } = new(session.Settings.RetainedLines, session.Settings.RetainedCharacters);
 
-    internal string? SessionToken { get; private set; }
-
     internal bool IsChanging { get; private set; }
 
     internal bool HasPendingListenerSettings(ManagerSettings saved) =>
         this._listeningSettings is { } active &&
-        (active.Binding != saved.Binding || (!elevated && active.Token != saved.Token));
+        (active.Binding != saved.Binding || active.Token != saved.Token);
 
     internal Task StartAutomaticallyAsync() =>
         session.Settings.AutomationEnabled ? this.StartAsync(session.Settings) : Task.CompletedTask;
@@ -53,20 +50,20 @@ internal sealed class McpServer(
             this.Changed?.Invoke();
             try
             {
-                // The saved profile credential is readable by ordinary processes.
-                var sessionToken = elevated ? ManagerSettingsStore.GenerateToken() : null;
-                var settings = sessionToken is null ? saved : saved with { Token = sessionToken };
+                if (!ManagerSettingsValidation.IsValidToken(saved.Token))
+                {
+                    this.Status.State = McpListenerState.InvalidToken;
+                    this._logger.LogError("MCP could not start because the configured bearer token is missing or invalid");
+                    return;
+                }
+
+                // All launches use the configured bearer token so existing MCP clients can reconnect.
                 // Publish the bind result and release the lifecycle gate without waiting for the UI thread.
                 this._host = await AutomationHost.StartAsync(
-                    session.Catalog, settings, session.Runtime, shutdown, this.Interactions, logging, this.Status.CountRequest
+                    session.Catalog, saved, session.Runtime, shutdown, this.Interactions, logging, this.Status.CountRequest
                 ).ConfigureAwait(false);
                 this._listeningSettings = saved;
-                this.SessionToken = sessionToken;
                 this.Status.State = McpListenerState.Listening;
-                if (elevated)
-                {
-                    this._logger.LogInformation("MCP is listening with a temporary administrator-session token");
-                }
             }
             catch (Exception exception) when (exception is IOException or SocketException && McpServerStatus.IsPortError(exception))
             {
@@ -135,7 +132,6 @@ internal sealed class McpServer(
             finally
             {
                 this._listeningSettings = null;
-                this.SessionToken = null;
                 this.Status.State = McpListenerState.Disabled;
                 this.IsChanging = false;
                 this.Changed?.Invoke();

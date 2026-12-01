@@ -1,19 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="ProcessYard.App.Workspace.DesktopShell">
-    <UserControl.Styles>
-        <Style Selector="Button.theme-choice">
-            <Setter Property="Width" Value="25" />
-            <Setter Property="Height" Value="24" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
-        </Style>
-        <Style Selector="Button.theme-choice.selected /template/ ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource YardSelected}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource YardAccent}" />
-        </Style>
-    </UserControl.Styles>
     <Grid RowDefinitions="*,Auto">
         <Grid x:Name="ShellContent" ColumnDefinitions="72,*">
             <Border Classes="rail">
@@ -39,39 +26,7 @@
                 HorizontalAlignment="Right" VerticalAlignment="Bottom" MaxWidth="380" Margin="16">
             <TextBlock x:Name="NoticeText" TextWrapping="Wrap" />
         </Border>
-        <Border Grid.Row="1" Background="{DynamicResource YardRail}" BorderBrush="{DynamicResource YardStroke}"
-                BorderThickness="0,1,0,0" Padding="10,3">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <TextBlock x:Name="McpEndpoint" />
-                    <StackPanel Orientation="Horizontal" Spacing="5">
-                        <Ellipse x:Name="McpStatusDot" Width="8" Height="8" VerticalAlignment="Center" />
-                        <TextBlock x:Name="McpStatusText" />
-                    </StackPanel>
-                    <Border Width="1" Background="{DynamicResource YardStroke}" />
-                    <TextBlock x:Name="McpRequestCount" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
-                    <Button x:Name="SystemTheme" Classes="command theme-choice" AutomationProperties.Name="System theme">
-                        <Viewbox Width="15" Height="15">
-                            <ContentControl Theme="{StaticResource MonitorIcon}" />
-                        </Viewbox>
-                    </Button>
-                    <Button x:Name="LightTheme" Classes="command theme-choice" AutomationProperties.Name="Light theme">
-                        <Path Width="14" Height="14" Stretch="Uniform" Stroke="{DynamicResource YardAccent}" StrokeThickness="1.5"
-                              Data="M12 2V5 M12 19V22 M2 12H5 M19 12H22 M5 5L7 7 M17 17L19 19 M5 19L7 17 M17 7L19 5 M12 8 A4 4 0 1 0 12 16 A4 4 0 1 0 12 8 Z" />
-                    </Button>
-                    <Button x:Name="WarmLightTheme" Classes="command theme-choice" AutomationProperties.Name="Warm Light theme">
-                        <Path Width="14" Height="14" Stretch="Uniform" Stroke="{DynamicResource YardTransition}" StrokeThickness="1.5"
-                              Data="M2 17H22 M5 21H19 M7 17 A5 5 0 0 1 17 17 M12 5V8 M4 9L6 11 M20 9L18 11" />
-                    </Button>
-                    <Button x:Name="DarkTheme" Classes="command theme-choice" AutomationProperties.Name="Dark theme">
-                        <Path Width="13" Height="13" Stretch="Uniform" Fill="{DynamicResource YardWaiting}"
-                              Data="M21 13 A9 9 0 1 1 11 3 A8 8 0 0 0 21 13 Z" />
-                    </Button>
-                </StackPanel>
-            </Grid>
-        </Border>
+        <ContentControl x:Name="Footer" Grid.Row="1" HorizontalContentAlignment="Stretch" />
         <ContentControl x:Name="Prompt" Grid.RowSpan="2" IsVisible="False" HorizontalContentAlignment="Stretch"
                         VerticalContentAlignment="Stretch" />
     </Grid>

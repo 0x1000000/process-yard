@@ -43,12 +43,14 @@ public sealed class ManagerSettingsTests
         {
             var path = Path.Combine(directory.FullName, "settings.json");
             var first = await ManagerSettingsStore.OpenAsync(path);
-            Assert.Matches("^[0-9A-F]{64}$", first.Token);
+            Assert.Null(first.Token);
+            Assert.False(File.Exists(path));
             Assert.Null(first.InternalLogging);
             await File.WriteAllTextAsync(path, """{"token":"a-valid-synthetic-legacy-token"}""");
             Assert.Null((await ManagerSettingsStore.OpenAsync(path)).InternalLogging);
             var changed = first with
             {
+                Token = "a-valid-synthetic-edited-token",
                 RetainedLines = 25,
                 DefinitionPath = Path.Combine(directory.FullName, "other.json"),
                 InternalLogging = new(true, LogLevel.Debug, 2, 3)
@@ -67,8 +69,8 @@ public sealed class ManagerSettingsTests
             const string malformed = "{ invalid";
             await File.WriteAllTextAsync(path, malformed);
             var recovered = await ManagerSettingsStore.OpenAsync(path);
-            Assert.Matches("^[0-9A-F]{64}$", recovered.Token);
-            Assert.NotEqual(first.Token, recovered.Token);
+            Assert.Null(recovered.Token);
+            Assert.False(File.Exists(path));
             var backup = Assert.Single(Directory.GetFiles(directory.FullName, "settings.*.invalid.json"));
             Assert.Equal(malformed, await File.ReadAllTextAsync(backup));
         }

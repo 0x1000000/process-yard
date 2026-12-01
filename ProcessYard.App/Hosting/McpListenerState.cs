@@ -4,5 +4,6 @@ internal enum McpListenerState
 {
     Disabled,
     Listening,
-    PortError
+    PortError,
+    InvalidToken
 }

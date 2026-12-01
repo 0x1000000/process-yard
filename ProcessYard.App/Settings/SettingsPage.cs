@@ -78,11 +78,6 @@ internal sealed class SettingsPage : WorkspacePage
             var start = new Button { Content = "Start MCP" };
             var stop = new Button { Content = "Stop MCP" };
             var listenerStatus = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
-            var copySessionToken = ClipboardButton.Create(
-                "Copy session bearer token",
-                "Copy the temporary Authorization header value for this administrator session.",
-                () => mcp.SessionToken is { } credential ? $"{BearerScheme} {credential}" : null
-            );
             var listenerHint = new TextBlock { Classes = { "secondary" }, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
             automationFields.Children.Add(new StackPanel
             {
@@ -91,22 +86,6 @@ internal sealed class SettingsPage : WorkspacePage
                 Children = { start, stop, listenerStatus }
             });
             automationFields.Children.Add(listenerHint);
-            var sessionTokenNotice = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                Children =
-                {
-                    copySessionToken,
-                    new TextBlock
-                    {
-                        Text = "Copy the temporary bearer token for this administrator session.",
-                        VerticalAlignment = VerticalAlignment.Center,
-                        TextWrapping = Avalonia.Media.TextWrapping.Wrap
-                    }
-                }
-            };
-            automationFields.Children.Add(sessionTokenNotice);
             start.Click += async (_, _) =>
             {
                 if (!this.HasChanges && !this.IsSaving && !mcp.IsChanging)
@@ -136,16 +115,18 @@ internal sealed class SettingsPage : WorkspacePage
             {
                 var state = mcp.Status.State;
                 var canControlListener = !this.HasChanges && !this.IsSaving;
+                var hasValidToken = ManagerSettingsValidation.IsValidToken(savedSettings.Token);
                 start.IsVisible = stop.IsVisible = canControlListener;
                 listenerHint.Text = this.IsSaving ? "Saving settings…"
                     : this.HasChanges ? "Save or undo your changes to use the MCP controls."
+                    : !hasValidToken
+                        ? "Enter and save a valid bearer token, then start MCP."
                     : mcp.HasPendingListenerSettings(savedSettings) ? "Stop and start MCP to apply the saved connection settings."
                     : null;
                 listenerHint.IsVisible = listenerHint.Text is not null;
-                start.IsEnabled = !mcp.IsChanging && state != McpListenerState.Listening;
+                start.IsEnabled = !mcp.IsChanging && state != McpListenerState.Listening && hasValidToken;
                 stop.IsEnabled = !mcp.IsChanging && state == McpListenerState.Listening;
                 listenerStatus.Text = mcp.IsChanging ? "Updating…" : McpServerStatus.Label(state);
-                sessionTokenNotice.IsVisible = mcp.SessionToken is not null;
             }
         }
 
@@ -233,7 +214,7 @@ internal sealed class SettingsPage : WorkspacePage
         var separator = new TextBlock { Text = ":", VerticalAlignment = VerticalAlignment.Center };
         var token = new TextBox { Text = settings.Token ?? "", PasswordChar = '*' };
         automationFields.Children.Add(
-            new FieldLabel(token, "Bearer token", "The saved credential for sessions running without administrator privileges.", required: true)
+            new FieldLabel(token, "Bearer token", "The saved credential used for all MCP sessions.", required: true)
         );
         var copyToken = ClipboardButton.Create(
             "Copy bearer token",

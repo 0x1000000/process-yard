@@ -23,6 +23,7 @@ internal sealed class McpServerStatus(string binding)
     {
         McpListenerState.Listening => "Listening",
         McpListenerState.PortError => "Port Error",
+        McpListenerState.InvalidToken => "Invalid MCP token",
         McpListenerState.Disabled => "Disabled"
     };
 #pragma warning restore CS8524

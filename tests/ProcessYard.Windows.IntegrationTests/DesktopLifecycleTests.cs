@@ -54,11 +54,12 @@ public sealed class DesktopLifecycleTests
         try
         {
             var settings = ManagerSession.SettingsPath(directory.FullName);
+            ManagerSettingsStore.SaveAsync(settings, new(Token: "desktop-fixture-configured-token")).GetAwaiter().GetResult();
             var executable = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Console", "ProcessYard.TestConsole.exe");
             var session = ManagerSession.OpenAsync(directory.FullName, new WindowsProcessRunner(executable))
                 .GetAwaiter()
                 .GetResult();
-            owner = new ManagerOwner(session, new McpServer(session, static () => { }, Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance, elevated: false));
+            owner = new ManagerOwner(session, new McpServer(session, static () => { }, Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance));
             var launch = new Launch(
                 "launch",
                 "Launch",

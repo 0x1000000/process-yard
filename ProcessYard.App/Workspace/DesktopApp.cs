@@ -10,6 +10,7 @@ using Avalonia.Threading;
 using Microsoft.Extensions.Logging;
 using ProcessYard.App.Hosting;
 using ProcessYard.App.Settings;
+using ProcessYard.App.Workspace.Status;
 using ProcessYard.Core;
 using ProcessYard.Core.Preferences;
 using ProcessYard.Windows.Displays;
@@ -127,7 +128,8 @@ internal sealed partial class DesktopApp(
             }
 
             _ = new PointerHints(window);
-            var shell = new DesktopShell(owner?.Mcp);
+            var statusBar = new StatusBar(owner?.Mcp);
+            var shell = new DesktopShell(statusBar);
             this._shell = shell;
             this.SetDashboard(this.BuildDashboard(window, owner?.Catalog, owner?.Applications));
             shell.Page = this._dashboard;
@@ -168,7 +170,7 @@ internal sealed partial class DesktopApp(
                 themeItems.Add(theme, choice);
             }
 
-            shell.WireThemeButtons(SetTheme);
+            statusBar.WireThemeButtons(SetTheme);
             SynchronizeTheme();
 
             menu.Items.Add(new NativeMenuItemSeparator());
@@ -396,7 +398,7 @@ internal sealed partial class DesktopApp(
 
             void SynchronizeTheme()
             {
-                shell.SelectTheme(this._preferences.Theme);
+                statusBar.SelectTheme(this._preferences.Theme);
                 foreach (var (name, item) in themeItems)
                 {
                     item.IsChecked = name == this._preferences.Theme;

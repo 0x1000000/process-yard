@@ -28,8 +28,7 @@ internal static class Program
             return ConsoleBreak.RunHelper(processId);
         }
 
-        var elevatedStartup = args is [SignInStartup.ElevatedStartupSwitch];
-        if (elevatedStartup || args is [SignInStartup.PreviousElevationSwitch])
+        if (args is [SignInStartup.ElevatedStartupSwitch or SignInStartup.PreviousElevationSwitch])
         {
             args = [];
         }
@@ -86,7 +85,6 @@ internal static class Program
                     defaultCatalogPath,
                     legacyCatalogPaths,
                     RequestShutdown,
-                    elevatedStartup || SignInStartup.IsProcessElevated(),
                     logging,
 #if DEBUG
                     isolatedProfile: debugUi is not null
@@ -185,7 +183,6 @@ internal static class Program
         string defaultCatalogPath,
         IReadOnlyList<string> legacyCatalogPaths,
         Action shutdown,
-        bool elevated,
         DesktopLogging logging,
         bool isolatedProfile)
     {
@@ -207,7 +204,7 @@ internal static class Program
                 logging.Apply(settings.InternalLogging);
             }
         );
-        var mcp = new McpServer(session, shutdown, logging.Factory, elevated);
+        var mcp = new McpServer(session, shutdown, logging.Factory);
         try
         {
             await mcp.StartAutomaticallyAsync();

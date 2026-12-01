@@ -29,12 +29,6 @@ public static class ManagerSettingsStore
             logging?.CreateLogger(nameof(ManagerSettingsStore)).LogError("Invalid settings were archived and defaults restored");
         }
 
-        if (settings.Token is null)
-        {
-            settings = settings with { Token = GenerateToken() };
-            await SaveAsync(path, settings);
-        }
-
         return settings;
     }
 

@@ -15,7 +15,7 @@ namespace ProcessYard.Windows.IntegrationTests;
 public sealed class McpServerTests
 {
     [Fact]
-    public async Task ElevatedStartupUsesSessionCredentialAndCanRestart()
+    public async Task UsesConfiguredCredentialOnStartupAndRestart()
     {
         var directory = Directory.CreateTempSubdirectory("ProcessYardMcp");
         try
@@ -27,18 +27,17 @@ public sealed class McpServerTests
             var settings = new ManagerSettings(Binding: $"http://127.0.0.1:{port}", Token: ManagerSettingsStore.GenerateToken());
             await ManagerSettingsStore.SaveAsync(ManagerSession.SettingsPath(directory.FullName), settings);
             await using var session = await ManagerSession.OpenAsync(directory.FullName, new WindowsProcessRunner());
-            await using var server = new McpServer(session, static () => { }, NullLoggerFactory.Instance, elevated: true);
+            await using var server = new McpServer(session, static () => { }, NullLoggerFactory.Instance);
             await server.StartAutomaticallyAsync();
             Assert.Equal(McpListenerState.Listening, server.Status.State);
-            var sessionToken = Assert.IsType<string>(server.SessionToken);
-            Assert.NotEqual(settings.Token, sessionToken);
             using var client = new HttpClient { BaseAddress = new(settings.Binding) };
-            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", settings.Token);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "unconfigured-synthetic-token");
             using var denied = await client.GetAsync("/openapi/v1.json");
             Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
-            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", settings.Token);
             using var allowed = await client.GetAsync("/openapi/v1.json");
             Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+            Assert.True(server.HasPendingListenerSettings(settings with { Token = "updated-synthetic-configured-token" }));
 
             using var nextListener = new TcpListener(IPAddress.Loopback, 0);
             nextListener.Start();
@@ -50,18 +49,51 @@ public sealed class McpServerTests
 
             await server.StopAsync();
             Assert.Equal(McpListenerState.Disabled, server.Status.State);
-            Assert.Null(server.SessionToken);
             listener.Start();
             listener.Stop();
             await server.StartAsync(updated);
             Assert.Equal(McpListenerState.Listening, server.Status.State);
             Assert.Equal(nextEndpoint, server.Status.Endpoint);
             Assert.False(server.HasPendingListenerSettings(updated));
-            Assert.NotEqual(sessionToken, Assert.IsType<string>(server.SessionToken));
+            using var restartedClient = new HttpClient { BaseAddress = new(updated.Binding) };
+            restartedClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", settings.Token);
+            using var restarted = await restartedClient.GetAsync("/openapi/v1.json");
+            Assert.Equal(HttpStatusCode.OK, restarted.StatusCode);
+            Assert.Equal(settings, await ManagerSettingsStore.OpenAsync(ManagerSession.SettingsPath(directory.FullName)));
         }
         finally
         {
             directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("too-short")]
+    public async Task MissingOrInvalidCredentialLeavesMcpStopped(string? token)
+    {
+        var profile = Directory.CreateTempSubdirectory("ProcessYardMcpToken");
+        try
+        {
+            var path = ManagerSession.SettingsPath(profile.FullName);
+            var contents = token is null ? "{}" : $$"""{"token":"{{token}}"}""";
+            await File.WriteAllTextAsync(path, contents);
+            using var logging = new DesktopLogging(profile.FullName);
+            logging.Apply(new(Enabled: true, MinimumLevel: LogLevel.Error));
+            await using var session = await ManagerSession.OpenAsync(profile.FullName, new WindowsProcessRunner());
+            await using var server = new McpServer(session, static () => { }, logging.Factory);
+
+            await server.StartAutomaticallyAsync();
+
+            Assert.Equal(McpListenerState.InvalidToken, server.Status.State);
+            Assert.Equal(contents, await File.ReadAllTextAsync(path));
+            logging.Apply(null);
+            var message = Assert.Single(File.ReadAllLines(Assert.Single(Directory.GetFiles(logging.DirectoryPath))));
+            Assert.EndsWith("MCP could not start because the configured bearer token is missing or invalid", message);
+        }
+        finally
+        {
+            profile.Delete(recursive: true);
         }
     }
 
@@ -79,7 +111,7 @@ public sealed class McpServerTests
             using var logging = new DesktopLogging(profile.FullName);
             logging.Apply(new(Enabled: true, MinimumLevel: LogLevel.Error));
             await using var session = await ManagerSession.OpenAsync(profile.FullName, new WindowsProcessRunner());
-            await using var server = new McpServer(session, static () => { }, logging.Factory, elevated: false);
+            await using var server = new McpServer(session, static () => { }, logging.Factory);
 
             await server.StartAutomaticallyAsync();
 
