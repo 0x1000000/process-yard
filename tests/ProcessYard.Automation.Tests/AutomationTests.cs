@@ -3,8 +3,12 @@ using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.DependencyInjection;
 using ProcessYard.Core;
 using ProcessYard.Automation;
+using ProcessYard.Core.Preferences;
 using ProcessYard.Core.Runtime;
 using Xunit;
 
@@ -12,6 +16,37 @@ namespace ProcessYard.Automation.Tests;
 
 public sealed class AutomationTests
 {
+    private const string ExtraKestrelEndpointVariable = "Kestrel__Endpoints__AutomationTestExtra__Url";
+    private const string ExtraKestrelEndpoint = "http://127.0.0.1:0";
+    private const string CatalogFileName = "managed-apps.json";
+
+    [Fact]
+    public async Task AutomationListensOnlyOnTheConfiguredLoopbackAddress()
+    {
+        var directory = Directory.CreateTempSubdirectory("ProcessYardAutomationBinding");
+        var previousEndpoint = Environment.GetEnvironmentVariable(ExtraKestrelEndpointVariable);
+        try
+        {
+            var store = await CatalogStore.OpenAsync(Path.Combine(directory.FullName, CatalogFileName));
+            using var socket = new TcpListener(IPAddress.Loopback, 0);
+            socket.Start();
+            var binding = $"http://{socket.LocalEndpoint}";
+            socket.Stop();
+
+            Environment.SetEnvironmentVariable(ExtraKestrelEndpointVariable, ExtraKestrelEndpoint);
+            await using var host = await AutomationHost.StartAsync(store, new(Binding: binding, Token: ManagerSettingsStore.GenerateToken()));
+
+            var addresses = host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>();
+            Assert.NotNull(addresses);
+            Assert.Equal(binding, Assert.Single(addresses.Addresses));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ExtraKestrelEndpointVariable, previousEndpoint);
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task AddGroupFileToolCanPromoteTemporaryRegistration()
     {

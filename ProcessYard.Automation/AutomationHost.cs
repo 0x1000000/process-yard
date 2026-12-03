@@ -6,6 +6,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ProcessYard.Core;
@@ -47,7 +48,13 @@ public static class AutomationHost
             builder.Logging.ClearProviders();
         }
 
-        builder.WebHost.ConfigureKestrel(server => server.Listen(ip, port));
+        builder.WebHost.ConfigureKestrel(server =>
+            {
+                // Kestrel adds configured endpoints alongside Listen. Use only the validated loopback listener.
+                server.Configure(new ConfigurationBuilder().Build());
+                server.Listen(ip, port);
+            }
+        );
         var contextAccessor = new HttpContextAccessor();
         if (shutdown is not null || logger is not null)
         {
