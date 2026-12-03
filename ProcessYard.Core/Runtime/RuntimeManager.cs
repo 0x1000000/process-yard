@@ -696,7 +696,7 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             StepRun CaptureGroupStep(Preparation step)
             {
                 var stepId = CatalogTopology.SharedStepId(group, step);
-                var execution = this.CreateStep(group.Id, stepId);
+                var execution = this.CreateStep(group.Id, stepId, startedAt: null);
                 lock (this._gate)
                 {
                     operation.GroupOutput.Add(stepId, execution);
@@ -1057,7 +1057,7 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                 step =>
                 {
                     ranLocalStep = true;
-                    return this.Capture(target, step.Id);
+                    return this.Capture(target, step.Id, startedAt: null);
                 },
                 "Preparation step", token, run.Occurrence);
             if (!preparation.Succeeded)
@@ -1075,7 +1075,7 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             // Candidate registration runs in scheduler order. Keep process creation off its dispatch path.
             await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
             var launch = entry.LaunchStep ?? throw new InvalidOperationException("Launch settings are required.");
-            launchRun = this.Capture(target, launch.Id);
+            launchRun = this.Capture(target, launch.Id, DateTimeOffset.UtcNow);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             Task timer = Task.CompletedTask;
             var processStarted = false;
@@ -1191,7 +1191,7 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             {
                 await this.RunScriptStepsAsync(
                     entry.Id, run.Occurrence.LockScope, entry.CleanupSteps, exit == 0,
-                    step => this.Capture(target, step.Id), "Cleanup step", token, run.Occurrence);
+                    step => this.Capture(target, step.Id, startedAt: null), "Cleanup step", token, run.Occurrence);
             }
 
             Finish(processState, exit, processFailure);
@@ -1344,18 +1344,18 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         return (result, exitCode);
     }
 
-    private StepRun Capture(Target target, string stepId)
+    private StepRun Capture(Target target, string stepId, DateTimeOffset? startedAt)
     {
         lock (this._gate)
         {
-            var step = this.CreateStep(target.Snapshot.TargetId, stepId);
+            var step = this.CreateStep(target.Snapshot.TargetId, stepId, startedAt);
             target.Buffers[stepId] = step;
             return step;
         }
     }
 
-    private StepRun CreateStep(string targetId, string id)
-        => new(new(targetId, id, this.settings.RetainedLines, this.settings.RetainedCharacters));
+    private StepRun CreateStep(string targetId, string id, DateTimeOffset? startedAt)
+        => new(new(targetId, id, this.settings.RetainedLines, this.settings.RetainedCharacters), startedAt);
 
     private async Task<(int? ExitCode, string? Timeout)> RunPreparationAsync(
         string ownerId, string scope, Preparation definition, StepRun step, CancellationToken token)
@@ -1381,15 +1381,15 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                 }
 
                 await request.Granted.Task.WaitAsync(executionToken);
-                executionToken.ThrowIfCancellationRequested();
-                lock (this._gate)
-                {
-                    step.Start();
-                    this.SignalRuntimeChange();
-                }
             }
 
             executionToken.ThrowIfCancellationRequested();
+            lock (this._gate)
+            {
+                step.Start();
+                this.SignalRuntimeChange();
+            }
+
             this._logger?.LogDebug("Starting preparation for {TargetId}, step {StepId}", ownerId, definition.Id);
             var resolved = this.catalog.ResolvePreparation(ownerId, definition);
             exit = await Task.Run(() => this.runner.PrepareAsync(resolved, step.Append, executionToken), executionToken);
@@ -1704,11 +1704,11 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         previous.TrySetResult();
     }
 
-    private sealed class StepRun(OutputBuffer output)
+    private sealed class StepRun(OutputBuffer output, DateTimeOffset? startedAt)
     {
         internal OutputBuffer Output { get; } = output;
 
-        internal DateTimeOffset? StartedAt { get; private set; } = DateTimeOffset.UtcNow;
+        internal DateTimeOffset? StartedAt { get; private set; } = startedAt;
 
         internal PreparationLocks.Request? LockRequest { get; private set; }
 

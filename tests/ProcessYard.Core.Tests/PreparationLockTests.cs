@@ -118,11 +118,27 @@ public sealed class PreparationLockTests
             AssertWaiting(runtime, second.Id, "db");
             await runtime.StopAsync(holder.Id).WaitAsync(TestTimeout);
             Assert.False((await startHolder.WaitAsync(TestTimeout)).Succeeded);
-            (await runner.NextAsync("shared")).Finish(0);
-            (await runner.NextAsync("second-step")).Finish(0);
+            var shared = await runner.NextAsync("shared");
+            var sharedActive = runtime.Describe(second.Id)!.Steps!;
+            Assert.Equal(
+                new[] { ("root:shared", ProcessState.Preparing), ("second-step", ProcessState.Stopped) },
+                sharedActive.Select(static step => (step.Id, step.State)));
+            Assert.NotNull(sharedActive[0].StartedAt);
+            Assert.Null(sharedActive[1].StartedAt);
+            shared.Finish(0);
+
+            var local = await runner.NextAsync("second-step");
+            var localActive = runtime.Describe(second.Id)!.Steps!;
+            Assert.Equal(
+                new[] { ("root:shared", ProcessState.Completed), ("second-step", ProcessState.Preparing) },
+                localActive.Select(static step => (step.Id, step.State)));
+            Assert.NotNull(localActive[0].FinishedAt);
+            Assert.NotNull(localActive[1].StartedAt);
+            local.Finish(0);
 
             var results = await start.WaitAsync(TestTimeout);
             Assert.Equal(new[] { false, true }, results.Select(static result => result.Result.Succeeded));
+            Assert.All(runtime.Describe(second.Id)!.Steps!, static step => Assert.Equal(ProcessState.Completed, step.State));
             Assert.False(runner.Started.Reader.TryRead(out _));
         });
     }

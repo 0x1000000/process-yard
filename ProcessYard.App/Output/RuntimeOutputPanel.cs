@@ -96,6 +96,7 @@ internal sealed class RuntimeOutputPanel : UserControl
     private bool _scrollToTail;
 
     internal RuntimeOutputPanel(RuntimeManager runtime, string id, Entry target) : this(
+        runtime,
         target,
         () => runtime.Describe(id)?.Steps ?? [],
         step => Task.FromResult(
@@ -112,6 +113,7 @@ internal sealed class RuntimeOutputPanel : UserControl
     }
 
     private RuntimeOutputPanel(
+        RuntimeManager runtime,
         Entry target,
         Func<StepObservation[]> readSteps,
         Func<string?, Task<OutputView>> read,
@@ -332,12 +334,40 @@ internal sealed class RuntimeOutputPanel : UserControl
         this.Content = layout;
 
         this._timer.Tick += async (_, _) => await this.RefreshAsync();
+        CancellationTokenSource? observation = null;
         this.AttachedToVisualTree += async (_, _) =>
         {
             this._timer.Start();
-            await this.RefreshAsync(scrollToTail: true);
+            using var subscription = new CancellationTokenSource();
+            observation = subscription;
+            var token = subscription.Token;
+            try
+            {
+                var scrollToTail = true;
+                while (!token.IsCancellationRequested)
+                {
+                    var change = runtime.WaitForRuntimeChangeAsync(token);
+                    await this.RefreshAsync(scrollToTail);
+                    scrollToTail = false;
+                    await change;
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+            }
+            finally
+            {
+                if (ReferenceEquals(observation, subscription))
+                {
+                    observation = null;
+                }
+            }
         };
-        this.DetachedFromVisualTree += (_, _) => this._timer.Stop();
+        this.DetachedFromVisualTree += (_, _) =>
+        {
+            this._timer.Stop();
+            observation?.Cancel();
+        };
     }
 
     internal Control StatusBadge { get; }
@@ -383,6 +413,9 @@ internal sealed class RuntimeOutputPanel : UserControl
             sourcesChanged = false;
         }
 
+        var preparationActive = latestStartedIndex >= 0 &&
+                                steps[latestStartedIndex] is { IsLaunch: false, IsCleanup: false, State: ProcessState.Preparing };
+        var showPreparationConsole = false;
         if (latestStartedIndex >= 0 && steps[latestStartedIndex] is { StartedAt: { } started } latest)
         {
             var previousStart = this._observedStepStart;
@@ -392,6 +425,7 @@ internal sealed class RuntimeOutputPanel : UserControl
             if (newStep)
             {
                 this._observedStepStart = (latest.Id, started);
+                showPreparationConsole = preparationActive;
                 if (!initializing)
                 {
                     this._explicitConsoleSource = false;
@@ -411,12 +445,13 @@ internal sealed class RuntimeOutputPanel : UserControl
 
         if (selected < 0 && sources.Length > 0)
         {
-            selected = state is null or ProcessState.Stopped or ProcessState.Completed or ProcessState.Failed
+            selected = !preparationActive &&
+                       (state is null or ProcessState.Stopped or ProcessState.Completed or ProcessState.Failed)
                 ? Math.Max(0, Array.FindLastIndex(steps, static step => step.HasOutput))
                 : Math.Max(0, latestStartedIndex);
         }
 
-        if (!sourcesChanged && selected == this._source.SelectedIndex)
+        if (!sourcesChanged && selected == this._source.SelectedIndex && !showPreparationConsole)
         {
             return;
         }
@@ -430,6 +465,11 @@ internal sealed class RuntimeOutputPanel : UserControl
             }
 
             this._source.SelectedIndex = selected;
+            if (showPreparationConsole && this._outputTabs.SelectedIndex == 1)
+            {
+                this._primarySelected = false;
+                this._outputTabs.SelectedIndex = 0;
+            }
         }
         finally
         {
