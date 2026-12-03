@@ -18,6 +18,9 @@ internal static partial class JobProcessLauncher
     private const uint UseStandardHandles = 0x00000100;
     private const int HandleListAttribute = 0x00020002;
     private const int JobListAttribute = 0x0002000D;
+    private const int ElevationRequiredError = 740;
+    private const int PrivilegeNotHeldError = 1314;
+    private const string InteractiveDesktop = @"winsta0\default";
 
     internal static unsafe Process Start(
         ProcessStartInfo start,
@@ -25,7 +28,8 @@ internal static partial class JobProcessLauncher
         AnonymousPipeServerStream input,
         AnonymousPipeServerStream output,
         AnonymousPipeServerStream error,
-        bool privateConsole)
+        bool privateConsole,
+        SafeAccessTokenHandle? token)
     {
         nuint size = 0;
         InitializeProcThreadAttributeList(0, 2, 0, ref size);
@@ -69,71 +73,45 @@ internal static partial class JobProcessLauncher
 
             var startup = new ExtendedStartup
             {
-                Size = sizeof(ExtendedStartup),
-                Flags = UseStandardHandles | (privateConsole ? UseShowWindow : 0),
-                Input = handles[0],
-                Output = handles[1],
-                Error = handles[2],
+                Startup =
+                {
+                    Size = sizeof(ExtendedStartup),
+                    Flags = UseStandardHandles | (privateConsole ? UseShowWindow : 0),
+                    Input = handles[0],
+                    Output = handles[1],
+                    Error = handles[2]
+                },
                 Attributes = attributes
             };
-            var command = new StringBuilder();
-            AppendArgument(command, start.FileName);
-            if (start.Arguments.Length != 0)
+            var info = Create(
+                start,
+                token,
+                true,
+                Suspended | ExtendedStartupInfo | (privateConsole ? NewConsole : NoWindow),
+                in startup);
+            using var processHandle = new SafeProcessHandle(info.Process, ownsHandle: true);
+            using var thread = new SafeFileHandle(info.Thread, ownsHandle: true);
+            // CreateProcessAsUser can accept an administrator manifest when its caller is elevated.
+            if (token is not null && ExecutableRunLevel.RequiresAdministrator(processHandle))
             {
-                command.Append(' ').Append(start.Arguments);
+                throw ElevationRequired(new ProcessCreationException(ElevationRequiredError));
             }
-            else
+
+            var process = Process.GetProcessById(info.ProcessId);
+            try
             {
-                foreach (var argument in start.ArgumentList)
+                _ = process.SafeHandle;
+                if (ResumeThread(thread) == uint.MaxValue)
                 {
-                    command.Append(' ');
-                    AppendArgument(command, argument);
+                    throw LastError();
                 }
+
+                return process;
             }
-
-            var commandLine = (command.ToString() + '\0').ToCharArray();
-            var environment = string.Join(
-                '\0',
-                start.Environment.OrderBy(static pair => pair.Key, StringComparer.OrdinalIgnoreCase)
-                    .Select(static pair => $"{pair.Key}={pair.Value}")
-            ) + "\0\0";
-
-            fixed (char* mutableCommand = commandLine, environmentBlock = environment)
+            catch
             {
-                if (!CreateProcess(
-                        null,
-                        mutableCommand,
-                        0,
-                        0,
-                        true,
-                        Suspended | UnicodeEnvironment | ExtendedStartupInfo | (privateConsole ? NewConsole : NoWindow),
-                        environmentBlock,
-                        string.IsNullOrEmpty(start.WorkingDirectory) ? null : start.WorkingDirectory,
-                        in startup,
-                        out var info
-                    ))
-                {
-                    throw new ProcessCreationException(Marshal.GetLastPInvokeError());
-                }
-
-                using var processHandle = new SafeProcessHandle(info.Process, ownsHandle: true);
-                using var thread = new SafeFileHandle(info.Thread, ownsHandle: true);
-                var process = Process.GetProcessById(info.ProcessId);
-                try
-                {
-                    _ = process.SafeHandle;
-                    if (ResumeThread(thread) == uint.MaxValue)
-                    {
-                        throw LastError();
-                    }
-
-                    return process;
-                }
-                catch
-                {
-                    process.Dispose();
-                    throw;
-                }
+                process.Dispose();
+                throw;
             }
         }
         finally
@@ -150,6 +128,78 @@ internal static partial class JobProcessLauncher
             GC.KeepAlive(error);
         }
     }
+
+    internal static unsafe void StartDetached(ProcessStartInfo start, SafeAccessTokenHandle token)
+    {
+        var startup = new ExtendedStartup { Startup = { Size = sizeof(StartupInfo) } };
+        var info = Create(start, token, false, NoWindow, in startup);
+        using var processHandle = new SafeProcessHandle(info.Process, ownsHandle: true);
+        using var thread = new SafeFileHandle(info.Thread, ownsHandle: true);
+    }
+
+    private static unsafe ProcessInformation Create(
+        ProcessStartInfo start,
+        SafeAccessTokenHandle? token,
+        bool inheritHandles,
+        uint flags,
+        in ExtendedStartup startup)
+    {
+        var command = new StringBuilder();
+        AppendArgument(command, start.FileName);
+        if (start.Arguments.Length != 0)
+        {
+            command.Append(' ').Append(start.Arguments);
+        }
+        else
+        {
+            foreach (var argument in start.ArgumentList)
+            {
+                command.Append(' ');
+                AppendArgument(command, argument);
+            }
+        }
+
+        var commandLine = (command.ToString() + '\0').ToCharArray();
+        var environment = string.Join(
+            '\0',
+            start.Environment.OrderBy(static pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(static pair => $"{pair.Key}={pair.Value}")
+        ) + "\0\0";
+        var directory = string.IsNullOrEmpty(start.WorkingDirectory) ? null : start.WorkingDirectory;
+        flags |= UnicodeEnvironment;
+        fixed (char* mutableCommand = commandLine, environmentBlock = environment, desktop = InteractiveDesktop)
+        {
+            // CreateProcessAsUser requires an explicit desktop for interactive windows.
+            var startupForToken = startup;
+            startupForToken.Startup.Desktop = (nint)desktop;
+            var created = token is null
+                ? CreateProcess(null, mutableCommand, 0, 0, inheritHandles, flags, environmentBlock, directory, in startup, out var info)
+                : CreateProcessAsUser(token, null, mutableCommand, 0, 0, inheritHandles, flags, environmentBlock, directory, in startupForToken, out info);
+            if (created)
+            {
+                return info;
+            }
+
+            var error = new ProcessCreationException(Marshal.GetLastPInvokeError());
+            if (token is not null)
+            {
+                if (error.NativeErrorCode == ElevationRequiredError)
+                {
+                    throw ElevationRequired(error);
+                }
+
+                if (error.NativeErrorCode == PrivilegeNotHeldError)
+                {
+                    throw new InvalidOperationException($"Windows could not start the process with the standard token: {error.Message}", error);
+                }
+            }
+
+            throw error;
+        }
+    }
+
+    private static InvalidOperationException ElevationRequired(Win32Exception error)
+        => new("This executable requires elevation. Enable 'Inherit ProcessYard elevation' to start it from elevated ProcessYard.", error);
 
     private static Win32Exception LastError() => new(Marshal.GetLastPInvokeError());
 
@@ -175,6 +225,13 @@ internal static partial class JobProcessLauncher
     [StructLayout(LayoutKind.Sequential)]
     private struct ExtendedStartup
     {
+        public StartupInfo Startup;
+        public nint Attributes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StartupInfo
+    {
         public int Size;
         public nint Reserved;
         public nint Desktop;
@@ -193,7 +250,6 @@ internal static partial class JobProcessLauncher
         public nint Input;
         public nint Output;
         public nint Error;
-        public nint Attributes;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -231,6 +287,26 @@ internal static partial class JobProcessLauncher
     )]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static unsafe partial bool CreateProcess(
+        string? application,
+        char* commandLine,
+        nint processAttributes,
+        nint threadAttributes,
+        [MarshalAs(UnmanagedType.Bool)] bool inheritHandles,
+        uint flags,
+        char* environment,
+        string? directory,
+        in ExtendedStartup startup,
+        out ProcessInformation process);
+
+    [LibraryImport(
+        NativeLibraryNames.Advapi32,
+        EntryPoint = "CreateProcessAsUserW",
+        StringMarshalling = StringMarshalling.Utf16,
+        SetLastError = true
+    )]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool CreateProcessAsUser(
+        SafeAccessTokenHandle token,
         string? application,
         char* commandLine,
         nint processAttributes,

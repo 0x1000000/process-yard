@@ -154,6 +154,7 @@ internal sealed class PreparationFields : StackPanel
         private readonly TextBox _directory;
         private readonly TextBox _environment;
         private readonly CheckBox _enabled;
+        private readonly CheckBox _inheritElevation;
         private readonly ComboBox _mode;
         private readonly TextBox _lockKeys;
         private readonly ComboBox _condition;
@@ -193,6 +194,10 @@ internal sealed class PreparationFields : StackPanel
                 SelectedIndex = (int)step.RunCondition
             };
             this._condition.SelectionChanged += (_, _) => this.Changed?.Invoke();
+            this._inheritElevation = new() { Content = ElevationFieldText.Label, IsChecked = step.InheritElevation };
+            var inheritElevation = FieldLabel.WithHelp(this._inheritElevation, ElevationFieldText.Hint);
+            inheritElevation.VerticalAlignment = VerticalAlignment.Bottom;
+            inheritElevation.Margin = new Thickness(0, 0, 0, EditFormSpacing.LabelSpacing);
             this._body.Children.Add(
                 new WrapPanel
                 {
@@ -234,6 +239,7 @@ internal sealed class PreparationFields : StackPanel
                         new StackPanel
                         {
                             Spacing = EditFormSpacing.LabelSpacing,
+                            Margin = new Thickness(0, 0, MetadataColumnGap, EditFormSpacing.LabelSpacing),
                             Children =
                             {
                                 new FieldLabel(
@@ -247,7 +253,8 @@ internal sealed class PreparationFields : StackPanel
                                 ),
                                 this._condition
                             }
-                        }
+                        },
+                        inheritElevation
                     }
                 }
             );
@@ -308,6 +315,7 @@ internal sealed class PreparationFields : StackPanel
                 this.OnFieldChanged
             );
             this._enabled.IsCheckedChanged += (_, _) => this.Changed?.Invoke();
+            this._inheritElevation.IsCheckedChanged += (_, _) => this.Changed?.Invoke();
             this._mode.SelectionChanged += (_, _) =>
             {
                 this._lockKeys.IsEnabled = this._mode.SelectedItem is PreparationMode.Wait;
@@ -350,6 +358,7 @@ internal sealed class PreparationFields : StackPanel
             result._environment.Text = this._environment.Text;
             result._lockKeys.Text = this._lockKeys.Text;
             result._enabled.IsChecked = this._enabled.IsChecked;
+            result._inheritElevation.IsChecked = this._inheritElevation.IsChecked;
             result._mode.SelectedItem = this._mode.SelectedItem;
             result._condition.SelectedIndex = this._condition.SelectedIndex;
             return result;
@@ -368,6 +377,7 @@ internal sealed class PreparationFields : StackPanel
                 Name = this._name.Text?.Trim() ?? "",
                 Script = this._script.Text ?? "",
                 Enabled = this._enabled.IsChecked == true,
+                InheritElevation = this._inheritElevation.IsChecked == true,
                 WorkingDirectory = string.IsNullOrWhiteSpace(this._directory.Text) ? null : this._directory.Text.Trim(),
                 Environment = environment,
                 LockKeys = string.IsNullOrWhiteSpace(this._lockKeys.Text) ? null : this._lockKeys.Text,

@@ -54,15 +54,33 @@
           "workingDirectory": "%PROCESS_YARD_CONFIG_DIR%",
           "environment": {},
           "mode": "Detached",
-          "scriptType": "ps"
+          "scriptType": "ps",
+          "runCondition": "OnSuccess",
+          "inheritElevation": true
         }
       ],
       "description": null,
       "url": null,
       "runApplication": false,
-      "launchStep": null,
+      "launchStep": {
+        "id": "launch",
+        "name": "Launch",
+        "executable": null,
+        "arguments": [],
+        "workingDirectory": "%PROCESS_YARD_CONFIG_DIR%",
+        "environment": null,
+        "shutdown": "CtrlBreak",
+        "monitoring": "None",
+        "startupKeyword": null,
+        "startupTimeoutSeconds": null,
+        "success": null,
+        "error": null,
+        "processing": null,
+        "inheritElevation": false
+      },
       "watchLog": false,
-      "logWatch": null
+      "logWatch": null,
+      "cleanupSteps": []
     },
     {
       "id": "core-tests",
@@ -83,7 +101,9 @@
           "workingDirectory": "%PROCESS_YARD_CONFIG_DIR%",
           "environment": {},
           "mode": "Wait",
-          "scriptType": "ps"
+          "scriptType": "ps",
+          "runCondition": "OnSuccess",
+          "inheritElevation": false
         }
       ],
       "description": null,
@@ -112,7 +132,9 @@
           "workingDirectory": "%PROCESS_YARD_CONFIG_DIR%",
           "environment": {},
           "mode": "Wait",
-          "scriptType": "ps"
+          "scriptType": "ps",
+          "runCondition": "OnSuccess",
+          "inheritElevation": false
         }
       ],
       "description": null,
@@ -141,7 +163,9 @@
           "workingDirectory": "%PROCESS_YARD_CONFIG_DIR%",
           "environment": {},
           "mode": "Wait",
-          "scriptType": "ps"
+          "scriptType": "ps",
+          "runCondition": "OnSuccess",
+          "inheritElevation": false
         }
       ],
       "description": null,

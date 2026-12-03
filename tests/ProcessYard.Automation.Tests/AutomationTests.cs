@@ -151,12 +151,13 @@ public sealed class AutomationTests
     }
 
     [Fact]
-    public async Task McpRoundTripsStepConditionsAndLocksAndExposesCleanup()
+    public async Task McpRoundTripsStepSettingsAndExposesCleanup()
     {
         var directory = Directory.CreateTempSubdirectory("ProcessYardAutomationCleanup");
         try
         {
-            var store = await CatalogStore.OpenAsync(Path.Combine(directory.FullName, "managed-apps.json"));
+            var path = Path.Combine(directory.FullName, CatalogFileName);
+            var store = await CatalogStore.OpenAsync(path);
             using var socket = new TcpListener(IPAddress.Loopback, 0);
             socket.Start();
             var port = ((IPEndPoint)socket.LocalEndpoint).Port;
@@ -171,18 +172,18 @@ public sealed class AutomationTests
 
             await CallAsync("create_definition", """
                 {"kind":"group","definition":{"id":"root","name":"Root","preparationSteps":[
-                    {"id":"shared","name":"Shared","script":"exit 0","lockKeys":"shared, audit","runCondition":"Always"}]}}
+                    {"id":"shared","name":"Shared","script":"exit 0","lockKeys":"shared, audit","runCondition":"Always","inheritElevation":true}]}}
                 """);
             await CallAsync("create_definition", """
                 {"kind":"application","definition":{"id":"app","name":"App","groupBehavior":{"groupId":"root"},
                     "preparationSteps":[{"id":"prepare","name":"Prepare","script":"exit 0","lockKeys":"prepare"}],
-                    "launchStep":{"id":"launch","name":"Launch","executable":"fixture.exe","arguments":[]},
+                    "launchStep":{"id":"launch","name":"Launch","executable":"fixture.exe","arguments":[],"inheritElevation":true},
                     "cleanupSteps":[{"id":"cleanup","name":"Cleanup","script":"exit 0","lockKeys":"cleanup","runCondition":"Always"}]}}
                 """);
             await CallAsync("update_definition", """{"kind":"group","id":"root","patch":{"name":"Updated root"}}""");
             await CallAsync("update_definition", """
                 {"kind":"application","id":"app","patch":{"cleanupSteps":[
-                    {"id":"cleanup","name":"Cleanup","script":"exit 0","lockKeys":"cleanup, audit","runCondition":"Always"}]}}
+                    {"id":"cleanup","name":"Cleanup","script":"exit 0","lockKeys":"cleanup, audit","runCondition":"Always","inheritElevation":true}]}}
                 """);
             await CallAsync("update_definition", """{"kind":"application","id":"app","patch":{"name":"Updated app"}}""");
             await CallAsync("create_definition", """
@@ -201,6 +202,14 @@ public sealed class AutomationTests
             Assert.Equal("OnSuccess", app.GetProperty("preparationSteps")[0].GetProperty("runCondition").GetString());
             Assert.Equal("cleanup, audit", app.GetProperty("cleanupSteps")[0].GetProperty("lockKeys").GetString());
             Assert.Equal("Always", app.GetProperty("cleanupSteps")[0].GetProperty("runCondition").GetString());
+            Assert.True(group.GetProperty("preparationSteps")[0].GetProperty("inheritElevation").GetBoolean());
+            Assert.False(app.GetProperty("preparationSteps")[0].GetProperty("inheritElevation").GetBoolean());
+            Assert.True(app.GetProperty("launchStep").GetProperty("inheritElevation").GetBoolean());
+            Assert.True(app.GetProperty("cleanupSteps")[0].GetProperty("inheritElevation").GetBoolean());
+            var reloaded = await CatalogStore.OpenAsync(path);
+            var saved = Assert.Single(reloaded.Current.Applications);
+            Assert.True(Assert.IsType<Launch>(saved.LaunchStep).InheritElevation);
+            Assert.True(Assert.Single(saved.CleanupSteps).InheritElevation);
 
             await CallAsync("start_managed_app", """{"id":"app","wait":5}""");
             var cleaning = await CallAsync("wait_for_managed_app_status",

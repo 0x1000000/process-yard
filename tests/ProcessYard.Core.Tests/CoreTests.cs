@@ -38,6 +38,39 @@ public sealed class CoreTests
     }
 
     [Fact]
+    public void CatalogDefaultsToStandardPrivilegesAndRoundTripsElevationOptIns()
+    {
+        var catalog = Read("""
+            {"groups":[{"id":"folder","name":"Folder","preparationSteps":[
+              {"id":"folder-prep","name":"Folder Prep","script":"exit 0","inheritElevation":true}
+            ]}],"applications":[{"id":"app","name":"App","launchStep":
+              {"id":"launch","name":"Launch","executable":"app.exe","inheritElevation":true},
+              "preparationSteps":[{"id":"prep","name":"Prep","script":"exit 0"}],
+              "cleanupSteps":[{"id":"cleanup","name":"Cleanup","script":"exit 0","inheritElevation":true}]
+            }]}
+            """);
+        AssertElevations(catalog);
+        AssertElevations(Read(System.Text.Json.JsonSerializer.Serialize(catalog, ProcessYardJson.Default.Catalog)));
+        Assert.False(
+            Assert.IsType<Launch>(Assert.Single(Read("""
+                {"groups":[],"applications":[{"id":"app","name":"App","launchStep":
+                  {"id":"launch","name":"Launch","executable":"app.exe"}}]}
+                """).Applications).LaunchStep).InheritElevation);
+
+        static Catalog Read(string json)
+            => Assert.IsType<Catalog>(System.Text.Json.JsonSerializer.Deserialize(json, ProcessYardJson.Default.Catalog));
+
+        static void AssertElevations(Catalog result)
+        {
+            Assert.True(Assert.Single(Assert.Single(result.Groups).PreparationSteps).InheritElevation);
+            var app = Assert.Single(result.Applications);
+            Assert.True(Assert.IsType<Launch>(app.LaunchStep).InheritElevation);
+            Assert.False(Assert.Single(app.PreparationSteps).InheritElevation);
+            Assert.True(Assert.Single(app.CleanupSteps).InheritElevation);
+        }
+    }
+
+    [Fact]
     public void OutputPagingUsesLatestWithoutCursorAndNextWithCursor()
     {
         var buffer = new OutputBuffer("target", "launch", 10, 100);

@@ -83,6 +83,8 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
         var executable = Field(launchFields, "Executable", launch.Executable, "The program to start.", requiredWhenEnabled: true);
         var browseExecutable = PathPicker.Browse(executable, "Browse for executable", folder: false);
         launchFields.Children.Add(browseExecutable);
+        var inheritElevation = new CheckBox { Content = ElevationFieldText.Label, IsChecked = launch.InheritElevation };
+        launchFields.Children.Add(FieldLabel.WithHelp(inheritElevation, ElevationFieldText.Hint));
         var launchDirectory = Field(
             launchFields,
             "Working directory",
@@ -359,6 +361,7 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
                     = argumentText == initialArguments ? launch.Arguments :
                     argumentText.Length == 0 ? [] : argumentText.Split('\n').ToImmutableArray(),
                     Environment = overrides,
+                    InheritElevation = inheritElevation.IsChecked == true,
                     Shutdown = (Core.ShutdownMode)shutdown.SelectedItem!,
                     Monitoring = mode,
                     StartupKeyword = mode == MonitoringMode.StartupReadiness ? startup() : null,

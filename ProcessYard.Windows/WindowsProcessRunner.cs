@@ -24,6 +24,7 @@ public sealed class WindowsProcessRunner : IProcessRunner
     private static readonly TimeSpan GracePeriod = TimeSpan.FromSeconds(3);
     private readonly string? consoleBreakHelper;
     private readonly PowerShellLocator powerShellLocator;
+    private readonly PowerShellLocator standardPowerShellLocator;
     private readonly ILogger<WindowsProcessRunner>? _logger;
 
     public WindowsProcessRunner(string? consoleBreakHelper = null, ILogger<WindowsProcessRunner>? logger = null)
@@ -31,12 +32,16 @@ public sealed class WindowsProcessRunner : IProcessRunner
         this.consoleBreakHelper = consoleBreakHelper;
         this._logger = logger;
         this.powerShellLocator = PowerShellLocator.Create(this.ProbePowerShellAsync, logger);
+        this.standardPowerShellLocator = PowerShellLocator.Create(
+            executable => this.ProbePowerShellAsync(executable, reduceElevation: true),
+            logger);
     }
 
     internal WindowsProcessRunner(string? consoleBreakHelper, PowerShellLocator powerShellLocator)
     {
         this.consoleBreakHelper = consoleBreakHelper;
         this.powerShellLocator = powerShellLocator;
+        this.standardPowerShellLocator = powerShellLocator;
     }
 
     public async Task<int?> PrepareAsync(
@@ -44,7 +49,10 @@ public sealed class WindowsProcessRunner : IProcessRunner
         Action<OutputStream, string> output,
         CancellationToken cancellationToken)
     {
-        var selection = await this.powerShellLocator.LocateAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        var reduceElevation = ProcessLaunchToken.RequiresReduction(step.InheritElevation);
+        var locator = reduceElevation ? this.standardPowerShellLocator : this.powerShellLocator;
+        var selection = await locator.LocateAsync(cancellationToken);
         var probeDiagnostics = new List<string>(selection.Diagnostics);
         while (true)
         {
@@ -75,7 +83,16 @@ public sealed class WindowsProcessRunner : IProcessRunner
                 {
                     start.RedirectStandardOutput = false;
                     start.RedirectStandardError = false;
-                    using var detached = Process.Start(start) ?? throw new InvalidOperationException("PowerShell did not start.");
+                    if (reduceElevation)
+                    {
+                        using var token = ProcessLaunchToken.CreateStandard();
+                        JobProcessLauncher.StartDetached(start, token);
+                    }
+                    else
+                    {
+                        using var detached = Process.Start(start) ?? throw new InvalidOperationException("PowerShell did not start.");
+                    }
+
                     return null;
                 }
 
@@ -85,6 +102,7 @@ public sealed class WindowsProcessRunner : IProcessRunner
                     static _ => { },
                     output,
                     cancellationToken,
+                    reduceElevation,
                     errorStream: OutputStream.Manager
                 );
             }
@@ -179,7 +197,9 @@ public sealed class WindowsProcessRunner : IProcessRunner
 
         try
         {
-            return await this.RunAsync(start, launch.Shutdown, started, output, cancellationToken, batch);
+            cancellationToken.ThrowIfCancellationRequested();
+            var reduceElevation = ProcessLaunchToken.RequiresReduction(launch.InheritElevation);
+            return await this.RunAsync(start, launch.Shutdown, started, output, cancellationToken, reduceElevation, batch);
         }
         catch (ProcessCreationException exception) when (!batch && IsExternalStartFailure(exception))
         {
@@ -188,7 +208,10 @@ public sealed class WindowsProcessRunner : IProcessRunner
         }
     }
 
-    internal async Task<(Version? Version, string? Failure)> ProbePowerShellAsync(string executable)
+    internal Task<(Version? Version, string? Failure)> ProbePowerShellAsync(string executable)
+        => this.ProbePowerShellAsync(executable, reduceElevation: false);
+
+    private async Task<(Version? Version, string? Failure)> ProbePowerShellAsync(string executable, bool reduceElevation)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(ProbeTimeoutSeconds));
         var start = CreatePowerShellStartInfo(executable, VersionCommand, null, null);
@@ -214,6 +237,7 @@ public sealed class WindowsProcessRunner : IProcessRunner
                     }
                 },
                 timeout.Token,
+                reduceElevation,
                 gracefulCancellation: false
             );
 
@@ -306,6 +330,7 @@ public sealed class WindowsProcessRunner : IProcessRunner
         Action<int?> started,
         Action<OutputStream, string> output,
         CancellationToken cancellationToken,
+        bool reduceElevation,
         bool batch = false,
         OutputStream errorStream = OutputStream.Stderr,
         bool gracefulCancellation = true)
@@ -316,14 +341,8 @@ public sealed class WindowsProcessRunner : IProcessRunner
         using var outputPipe = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
         using var errorPipe = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
         var privateConsole = shutdown == ShutdownMode.CtrlBreak && consoleBreakHelper is not null;
-        using var process = JobProcessLauncher.Start(
-            start,
-            job,
-            input,
-            outputPipe,
-            errorPipe,
-            privateConsole
-        );
+        using var token = reduceElevation ? ProcessLaunchToken.CreateStandard() : null;
+        using var process = JobProcessLauncher.Start(start, job, input, outputPipe, errorPipe, privateConsole, token);
         input.DisposeLocalCopyOfClientHandle();
         if (!batch)
         {

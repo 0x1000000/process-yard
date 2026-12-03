@@ -63,6 +63,8 @@ public sealed record Preparation(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LockKeys { get; init; }
 
+    public bool InheritElevation { get; init; }
+
 #pragma warning disable CS8524 // The catalog validates named conditions.
     internal bool ShouldRun(bool previousSucceeded) => this.Enabled && (this.RunCondition switch
     {
@@ -129,6 +131,8 @@ public sealed record Launch(
     Marker? Error = null,
     Marker? Processing = null)
 {
+    public bool InheritElevation { get; init; }
+
     [JsonIgnore]
     public MonitoringMode EffectiveMonitoring => this.Monitoring ??
                                                  (this.StartupKeyword is null
