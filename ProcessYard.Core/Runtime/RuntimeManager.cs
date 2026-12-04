@@ -733,6 +733,13 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         CancellationToken cancellationToken)
     {
         var entry = occurrence.Target;
+        if (operation.PreparationOrder?.GetItem(occurrence) is { } item)
+        {
+            // A link and its target can share the same runtime run. Admit them in order
+            // so a later placement cannot occupy the run while waiting for the earlier one.
+            await item.Previous.WaitAsync(cancellationToken);
+        }
+
         while (true)
         {
             Run run;
@@ -865,13 +872,19 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                 await Task.WhenAll(peerCleanup);
             }
 
+            if (sharedStartTopology is null && branch.Work is null)
+            {
+                operation.PreparationOrder = new(SelectOccurrences(branch));
+            }
+
             return await new StartScheduler(
                 new OperationExecutor(this, operation),
                 RecordPrerequisiteFailure,
                 this._logger,
                 this._preparationLocks.BeginDispatch,
                 work => operation.TargetCancellation[Key(work.Target)].Token,
-                group => operation.GroupCancellation[group.Id].Token
+                group => operation.GroupCancellation[group.Id].Token,
+                work => operation.PreparationOrder?.Finish(work)
             ).RunAsync(branch, cancellation.Token);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -1091,7 +1104,8 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                 },
                 "Preparation step",
                 token,
-                run.Occurrence
+                run.Occurrence,
+                run.Operation.PreparationOrder?.GetItem(run.Occurrence)?.Requests
             );
             if (!preparation.Succeeded)
             {
@@ -1354,12 +1368,14 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         Func<Preparation, StepRun> capture,
         string stepLabel,
         CancellationToken token,
-        StartOccurrence? placement = null)
+        StartOccurrence? placement = null,
+        IReadOnlyDictionary<string, PreparationLocks.Request>? orderedRequests = null)
     {
         var result = new WorkResult(previousSucceeded);
         int? exitCode = null;
         foreach (var step in steps.IsDefault ? [] : steps)
         {
+            using var orderedRequest = orderedRequests?.GetValueOrDefault(step.Id);
             token.ThrowIfCancellationRequested();
             if (!step.ShouldRun(result.Succeeded))
             {
@@ -1371,7 +1387,7 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             string? failure;
             try
             {
-                (exitCode, failure) = await this.RunPreparationAsync(ownerId, scope, configured, execution, token);
+                (exitCode, failure) = await this.RunPreparationAsync(ownerId, scope, configured, execution, token, orderedRequest);
                 if (failure is null && exitCode is not (null or 0))
                 {
                     failure = $"{stepLabel} '{step.Name}' exited with code {exitCode}.";
@@ -1407,30 +1423,28 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         string scope,
         Preparation definition,
         StepRun step,
-        CancellationToken token)
+        CancellationToken token,
+        PreparationLocks.Request? orderedRequest)
     {
         var keys = definition.GetLockKeys();
         using var deadline = keys.Length == 0 ? null : CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline?.CancelAfter(PreparationLockTimeout.Duration(this.settings.PreparationLockTimeoutTenths));
         var executionToken = deadline?.Token ?? token;
-        using var request = keys.Length == 0 ? null : this._preparationLocks.Enqueue(scope, keys);
-        using var cancelRequest = request is null
-            ? default
-            : executionToken.UnsafeRegister(static value => ((PreparationLocks.Request)value!).CancelPending(), request);
         var state = ProcessState.Failed;
         int? exit = null;
         string? diagnostic = null;
         try
         {
-            if (request is not null && !request.Granted.Task.IsCompletedSuccessfully)
+            if (orderedRequest is not null)
             {
-                lock (this._gate)
-                {
-                    step.WaitForLock(request);
-                    this.SignalRuntimeChange();
-                }
+                orderedRequest.Activate();
+                await WaitForLockAsync(orderedRequest);
+            }
 
-                await request.Granted.Task.WaitAsync(executionToken);
+            using var request = keys.Length == 0 ? null : this._preparationLocks.Enqueue(scope, keys);
+            if (request is not null)
+            {
+                await WaitForLockAsync(request);
             }
 
             executionToken.ThrowIfCancellationRequested();
@@ -1495,6 +1509,26 @@ public sealed partial class RuntimeManager : IAsyncDisposable
 
                 this.SignalRuntimeChange();
             }
+        }
+
+        async Task WaitForLockAsync(PreparationLocks.Request request)
+        {
+            if (request.Granted.Task.IsCompletedSuccessfully)
+            {
+                return;
+            }
+
+            using var cancelRequest = executionToken.UnsafeRegister(
+                static value => ((PreparationLocks.Request)value!).CancelPending(),
+                request
+            );
+            lock (this._gate)
+            {
+                step.WaitForLock(request);
+                this.SignalRuntimeChange();
+            }
+
+            await request.Granted.Task.WaitAsync(executionToken);
         }
     }
 
@@ -1818,6 +1852,8 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         internal HashSet<string> Restoring { get; } = new(Ids);
 
         internal HashSet<string> PreparingGroups { get; } = new(Ids);
+
+        internal StartPreparationOrder? PreparationOrder { get; set; }
 
         internal TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }

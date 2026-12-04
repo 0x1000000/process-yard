@@ -17,11 +17,11 @@ internal sealed class PreparationLocks
         return new Dispatch(this);
     }
 
-    internal Request Enqueue(string scope, string[] keys)
+    internal Request Enqueue(string scope, string[] keys, bool ready = true)
     {
         lock (this._gate)
         {
-            var request = new Request(this, scope, keys);
+            var request = new Request(this, scope, keys, ready);
             this._queue.Add(request);
             this.Grant();
             return request;
@@ -69,7 +69,7 @@ internal sealed class PreparationLocks
         for (var index = 0; index < this._queue.Count;)
         {
             var request = this._queue[index];
-            if (this.Blockers(request, index).Any())
+            if (!request.Ready || this.Blockers(request, index).Any())
             {
                 index++;
                 continue;
@@ -89,11 +89,13 @@ internal sealed class PreparationLocks
                 )
         );
 
-    internal sealed class Request(PreparationLocks owner, string scope, string[] keys) : IDisposable
+    internal sealed class Request(PreparationLocks owner, string scope, string[] keys, bool ready) : IDisposable
     {
         internal string Scope { get; } = scope;
 
         internal string[] Keys { get; } = keys;
+
+        internal bool Ready { get; private set; } = ready;
 
         internal TaskCompletionSource Granted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -103,6 +105,15 @@ internal sealed class PreparationLocks
             {
                 var index = owner._queue.IndexOf(this);
                 return index < 0 ? null : string.Join(", ", owner.Blockers(this, index));
+            }
+        }
+
+        internal void Activate()
+        {
+            lock (owner._gate)
+            {
+                this.Ready = true;
+                owner.Grant();
             }
         }
 

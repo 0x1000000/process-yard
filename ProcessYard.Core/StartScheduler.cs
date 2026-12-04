@@ -21,7 +21,8 @@ internal sealed class StartScheduler(
     ILogger? logger = null,
     Func<IDisposable>? beginDispatch = null,
     Func<StartOccurrence, CancellationToken>? targetToken = null,
-    Func<Group, CancellationToken>? groupToken = null)
+    Func<Group, CancellationToken>? groupToken = null,
+    Action<StartOccurrence>? onWorkFinished = null)
 {
     public async Task<ImmutableArray<StartObservation>> RunAsync(
         StartBranch branch,
@@ -83,6 +84,10 @@ internal sealed class StartScheduler(
             catch (OperationCanceledException) when (token.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
                 return new(work, new(false, "Start was cancelled."), null);
+            }
+            finally
+            {
+                onWorkFinished?.Invoke(work);
             }
         }
 

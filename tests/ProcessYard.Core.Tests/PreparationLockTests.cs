@@ -63,6 +63,41 @@ public sealed class PreparationLockTests
     }
 
     [Fact]
+    public async Task ParallelStartPreservesItemOrderWhenAnEarlierLockStepIsNotReady()
+    {
+        var root = new Group("root", "Root", null, []);
+        var first = App("first", root.Id, Step("setup"), Step("first-lock", "db"));
+        var second = App("second", root.Id, Step("second-lock", "DB"));
+        var free = App("free", root.Id, Step("free-lock", "cache"));
+        await WithRuntime(
+            new([root], [first, second, free]),
+            async (runtime, runner) =>
+            {
+                var start = runtime.StartFolderAsync(root.Id);
+                try
+                {
+                    var ready = new[] { await runner.NextAsync(), await runner.NextAsync() };
+                    Assert.Equal(new[] { "free-lock", "setup" }, ready.Select(static run => run.Id).Order(StringComparer.Ordinal));
+                    AssertWaiting(runtime, second.Id, "DB");
+
+                    foreach (var run in ready)
+                    {
+                        run.Finish(0);
+                    }
+
+                    (await runner.NextAsync("first-lock")).Finish(0);
+                    (await runner.NextAsync("second-lock")).Finish(0);
+                    Assert.All(await start.WaitAsync(TestTimeout), static result => Assert.True(result.Result.Succeeded));
+                }
+                finally
+                {
+                    await runtime.StopFolderAsync(root.Id).WaitAsync(TestTimeout);
+                }
+            }
+        );
+    }
+
+    [Fact]
     public async Task SeparateStartsShareReadyStepQueueAndSiblingRootsAndDetachedStepsCanProceed()
     {
         var root = new Group("root", "Root", null, []);
