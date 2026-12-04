@@ -98,6 +98,95 @@ public sealed class PreparationLockTests
     }
 
     [Fact]
+    public async Task ParallelGroupPreparationReservesItsLockUntilAllGroupStepsFinish()
+    {
+        var group = new Group(
+            "group",
+            "Group",
+            new(AllowParallelStart: true),
+            [Step("group-lock", "db"), Step("group-tail")]
+        );
+        var child = App("child", group.Id, Step("child-step"));
+        var first = App("first", null, Step("first-lock", "DB"));
+        var second = App("second", null, Step("second-lock", "db"));
+        var free = App("free", null, Step("free-lock", "cache"));
+        await WithRuntime(
+            new([group], [child, first, second, free]),
+            async (runtime, runner) =>
+            {
+                var start = runtime.StartFolderAsync();
+                try
+                {
+                    var runs = new[] { await runner.NextAsync(), await runner.NextAsync() };
+                    Assert.Equal(
+                        new[] { "free-lock", "group-lock" },
+                        runs.Select(static run => run.Id).Order(StringComparer.Ordinal)
+                    );
+                    AssertWaiting(runtime, first.Id, "DB");
+                    AssertWaiting(runtime, second.Id, "db");
+                    foreach (var run in runs)
+                    {
+                        run.Finish(0);
+                    }
+
+                    var tail = await runner.NextAsync("group-tail");
+                    AssertWaiting(runtime, first.Id, "DB");
+                    AssertWaiting(runtime, second.Id, "db");
+                    tail.Finish(0);
+
+                    var afterGroup = new[] { await runner.NextAsync(), await runner.NextAsync() };
+                    Assert.Equal(
+                        new[] { "child-step", "first-lock" },
+                        afterGroup.Select(static run => run.Id).Order(StringComparer.Ordinal)
+                    );
+                    foreach (var run in afterGroup)
+                    {
+                        run.Finish(0);
+                    }
+
+                    (await runner.NextAsync("second-lock")).Finish(0);
+                    Assert.All(await start.WaitAsync(TestTimeout), static result => Assert.True(result.Result.Succeeded));
+                }
+                finally
+                {
+                    await runtime.StopFolderAsync().WaitAsync(TestTimeout);
+                }
+            }
+        );
+    }
+
+    [Fact]
+    public async Task FailedPrerequisiteReleasesTheReservationForAnUnstartedGroup()
+    {
+        var parent = new Group("parent", "Parent", new(AllowParallelStart: true), [Step("parent-step")]);
+        var nested = new Group("nested", "Nested", new(parent.Id, AllowParallelStart: true), [Step("nested-lock", "db")]);
+        var child = App("child", nested.Id, Step("child-step"));
+        var follower = App("follower", null, Step("follower-lock", "db"));
+        await WithRuntime(
+            new([parent, nested], [child, follower]),
+            async (runtime, runner) =>
+            {
+                var start = runtime.StartFolderAsync();
+                try
+                {
+                    var prerequisite = await runner.NextAsync("parent-step");
+                    AssertWaiting(runtime, follower.Id, "db");
+                    prerequisite.Finish(1);
+
+                    (await runner.NextAsync("follower-lock")).Finish(0);
+                    var results = await start.WaitAsync(TestTimeout);
+                    Assert.Equal(new[] { false, true }, results.Select(static result => result.Result.Succeeded));
+                    Assert.Equal(parent.Id, results[0].FailedPrerequisite);
+                }
+                finally
+                {
+                    await runtime.StopFolderAsync().WaitAsync(TestTimeout);
+                }
+            }
+        );
+    }
+
+    [Fact]
     public async Task SeparateStartsShareReadyStepQueueAndSiblingRootsAndDetachedStepsCanProceed()
     {
         var root = new Group("root", "Root", null, []);
@@ -245,7 +334,7 @@ public sealed class PreparationLockTests
 
     private static Preparation Step(string id, string? keys = null) => new(id, id, "exit 0") { LockKeys = keys };
 
-    private static Entry App(string id, string root, params Preparation[] steps)
+    private static Entry App(string id, string? root, params Preparation[] steps)
         => new(
             id,
             id,

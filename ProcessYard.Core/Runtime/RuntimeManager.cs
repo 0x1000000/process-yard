@@ -689,6 +689,12 @@ public sealed partial class RuntimeManager : IAsyncDisposable
 
         try
         {
+            using var orderedRequest = operation.PreparationOrder?.BeginGroup(group);
+            if (orderedRequest is not null)
+            {
+                await orderedRequest.Granted.Task.WaitAsync(cancellationToken);
+            }
+
             return await RunStepsAsync();
         }
         finally
