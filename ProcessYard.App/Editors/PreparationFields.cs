@@ -1,9 +1,11 @@
+using ProcessYard.App.Actions;
 using System.Collections.Immutable;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ProcessYard.App.Actions.Enums;
 using ProcessYard.App.Workspace;
 using ProcessYard.Core;
 using ProcessYard.Core.Validation;
@@ -53,7 +55,8 @@ internal sealed class PreparationFields : StackPanel
 
     private void Rebuild()
     {
-        this._stepCount.Text = this._items.Count == 1 ? $"1 {this._stepKind} step" : $"{this._items.Count} {this._stepKind} steps";
+        this._stepCount.Text
+            = this._items.Count == 1 ? $"1 {this._stepKind} step" : $"{this._items.Count} {this._stepKind} steps";
         this._steps.Children.Clear();
         for (var index = 0; index < this._items.Count; index++)
         {
@@ -64,30 +67,24 @@ internal sealed class PreparationFields : StackPanel
             var up = CreateCommand(
                 "ChevronDown",
                 $"Move {step} up",
-                position > 0 ? $"Move {step} earlier." : "This is already the first step.",
+                position > 0 ? $"Move {step} one position earlier in the run order." : "This is already the first step.",
                 rotation: new RotateTransform(180)
             );
             up.IsEnabled = position > 0;
             var down = CreateCommand(
                 "ChevronDown",
                 $"Move {step} down",
-                position + 1 < this._items.Count ? $"Move {step} later." : "This is already the last step."
+                position + 1 < this._items.Count
+                    ? $"Move {step} one position later in the run order."
+                    : "This is already the last step."
             );
             down.IsEnabled = position + 1 < this._items.Count;
             var duplicate = CreateCommand("Copy", $"Duplicate {step}", $"Insert a copy after {step}.");
             var remove = CreateCommand("Trash", $"Remove {step}", $"Remove {step} from this definition when you save.");
-            up.Click += (_, _) => this.Move(position, position - 1);
-            down.Click += (_, _) => this.Move(position, position + 1);
-            duplicate.Click += (_, _) =>
-            {
-                this._items.Insert(position + 1, item.Duplicate(this._defaultDirectory));
-                this.Rebuild();
-            };
-            remove.Click += (_, _) =>
-            {
-                this._items.RemoveAt(position);
-                this.Rebuild();
-            };
+            up.Click += (_, _) => this.Execute(StepEditorActionId.MoveUp, position);
+            down.Click += (_, _) => this.Execute(StepEditorActionId.MoveDown, position);
+            duplicate.Click += (_, _) => this.Execute(StepEditorActionId.Duplicate, position);
+            remove.Click += (_, _) => this.Execute(StepEditorActionId.Remove, position);
             item.Commands.Children.Clear();
             item.Commands.Children.Add(up);
             item.Commands.Children.Add(down);
@@ -107,11 +104,41 @@ internal sealed class PreparationFields : StackPanel
         var button = new Button { Classes = { "command" }, HorizontalAlignment = HorizontalAlignment.Left };
         InterfaceIcon.SetButtonLabel(button, "Add", "Add");
         var label = this._items.Count == 0 ? $"Add {this._stepKind} step" :
-            index == this._items.Count ? $"Add {this._stepKind} step at the end" : $"Add before {this._stepKind} step {index + 1}";
+            index == this._items.Count ? $"Add {this._stepKind} step at the end" :
+            $"Add before {this._stepKind} step {index + 1}";
         AutomationProperties.SetName(button, label);
-        DesktopApp.SetCommandHint(button, label + ".");
-        button.Click += (_, _) => this.Add(index);
+        var hint = this._items.Count == 0 ? $"Add a blank PowerShell {this._stepKind} step." :
+            index == this._items.Count ? $"Add a blank PowerShell {this._stepKind} step at the end." :
+            $"Insert a blank PowerShell step before {this._stepKind} step {index + 1}.";
+        DesktopApp.SetCommandHint(button, hint);
+        button.Click += (_, _) => this.Execute(StepEditorActionId.Add, index);
         return button;
+    }
+
+    private void Execute(StepEditorActionId action, int index)
+    {
+        if (!Enum.IsDefined(action))
+        {
+            throw new ArgumentOutOfRangeException(nameof(action));
+        }
+
+        Action execute = action switch
+        {
+            StepEditorActionId.Add => () => this.Add(index),
+            StepEditorActionId.MoveUp => () => this.Move(index, index - 1),
+            StepEditorActionId.MoveDown => () => this.Move(index, index + 1),
+            StepEditorActionId.Duplicate => () =>
+            {
+                this._items.Insert(index + 1, this._items[index].Duplicate(this._defaultDirectory));
+                this.Rebuild();
+            },
+            StepEditorActionId.Remove => () =>
+            {
+                this._items.RemoveAt(index);
+                this.Rebuild();
+            }
+        };
+        execute();
     }
 
     private void Move(int from, int to)
@@ -170,16 +197,23 @@ internal sealed class PreparationFields : StackPanel
             this.Spacing = EditFormSpacing.LabelSpacing;
             this._enabled = new() { Content = "Enabled", IsChecked = step.Enabled };
             var nameFields = new StackPanel { Spacing = EditFormSpacing.LabelSpacing };
-            this._name = this.Field("Step name", step.Name, "The name shown for this step.", required: true, container: nameFields);
-            var enabled = FieldLabel.WithHelp(this._enabled, "Include this step when its run condition is met.");
+            this._name = this.Field(
+                "Step name",
+                step.Name,
+                "Label shown for this step in the editor and output picker.",
+                required: true,
+                container: nameFields
+            );
+            var enabled = FieldLabel.WithHelp(
+                this._enabled,
+                "Run this step when its run condition is met. Turn it off to skip the step while keeping its script and settings."
+            );
             enabled.VerticalAlignment = VerticalAlignment.Bottom;
             enabled.Margin = new Thickness(MetadataColumnGap, 0, 0, 0);
             Grid.SetColumn(enabled, 1);
-            this._body.Children.Add(new Grid
-            {
-                ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-                Children = { nameFields, enabled }
-            });
+            this._body.Children.Add(
+                new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { nameFields, enabled } }
+            );
             this._id = new TextBox { Text = step.Id, Width = StepIdWidth };
             this._id.TextChanged += (_, _) => this.Changed?.Invoke();
             this._mode = new()
@@ -190,8 +224,7 @@ internal sealed class PreparationFields : StackPanel
             };
             this._condition = new()
             {
-                ItemsSource = new[] { "On success", "On failure", "Always" },
-                SelectedIndex = (int)step.RunCondition
+                ItemsSource = new[] { "On success", "On failure", "Always" }, SelectedIndex = (int)step.RunCondition
             };
             this._condition.SelectionChanged += (_, _) => this.Changed?.Invoke();
             this._inheritElevation = new() { Content = ElevationFieldText.Label, IsChecked = step.InheritElevation };
@@ -261,7 +294,8 @@ internal sealed class PreparationFields : StackPanel
             this._lockKeys = this.Field(
                 "Lock keys",
                 step.LockKeys,
-                "This step holds these keys until it finishes. " + CatalogValidation.InvalidLockKeys,
+                "Wait-mode steps in the same top-level group run one at a time when they share a key. Ungrouped items share their own scope. The step holds its keys until it finishes. " +
+                CatalogValidation.InvalidLockKeys,
                 required: false
             );
             this._lockKeys.IsEnabled = step.Mode == PreparationMode.Wait;
@@ -274,7 +308,7 @@ internal sealed class PreparationFields : StackPanel
             this._script = this.Field(
                 "PowerShell script",
                 step.Script,
-                "The PowerShell commands to run for this step.",
+                "Enter the PowerShell commands for this step. In Wait mode, a nonzero exit code marks the step as failed.",
                 required: true,
                 multiline: true
             );
@@ -282,17 +316,24 @@ internal sealed class PreparationFields : StackPanel
             this._environment = this.Field(
                 "Environment overrides",
                 EnvironmentFields.Format(step.Environment),
-                "Set variables for the script with one NAME=value entry per line.",
+                "Set variables for this script, one NAME=value per line. A value here overrides the inherited value. Use NAME= to pass an empty value.",
                 required: false,
                 multiline: true
             );
             this._directory = this.Field(
                 "Working directory",
                 step.WorkingDirectory,
-                "The directory the script starts in.",
+                "Relative paths in the script resolve from this folder.",
                 required: false
             );
-            this._body.Children.Add(PathPicker.Browse(this._directory, "Browse for working directory", folder: true));
+            this._body.Children.Add(
+                PathPicker.Browse(
+                    this._directory,
+                    "Browse for working directory",
+                    folder: true,
+                    "Select the working directory where relative paths resolve."
+                )
+            );
             this._nameFeedback = new(
                 nameFields,
                 this._name,
@@ -401,7 +442,12 @@ internal sealed class PreparationFields : StackPanel
         }
 
         private TextBox Field(
-            string label, string? value, string hint, bool required, bool multiline = false, StackPanel? container = null)
+            string label,
+            string? value,
+            string hint,
+            bool required,
+            bool multiline = false,
+            StackPanel? container = null)
         {
             container ??= this._body;
             var field = new TextBox

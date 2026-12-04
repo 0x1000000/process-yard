@@ -69,7 +69,15 @@ internal sealed class GroupCounterIndicators : WrapPanel
                 Children = { glyph, text }
             };
             AutomationProperties.SetName(indicator, label);
-            DesktopApp.SetCommandHint(indicator, label);
+            DesktopApp.SetCommandHint(
+                indicator,
+                state switch
+                {
+                    "waiting after success" => $"{count} still running after a success marker",
+                    "pending or in progress" => $"{count} queued, preparing, or stopping",
+                    _ => label
+                }
+            );
             this.Children.Add(indicator);
         }
     }

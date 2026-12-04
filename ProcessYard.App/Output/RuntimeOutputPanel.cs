@@ -1,3 +1,4 @@
+using ProcessYard.App.Actions;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
@@ -8,6 +9,8 @@ using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using ProcessYard.App.Actions.Enums;
+using ProcessYard.App.Actions.Services;
 using ProcessYard.App.Workspace;
 using ProcessYard.Core;
 using ProcessYard.Core.Logs;
@@ -39,7 +42,7 @@ internal sealed class RuntimeOutputPanel : UserControl
     private readonly Func<string, Task<string?>> _clearOutput;
     private readonly Entry _target;
     private readonly SelectableTextBlock _status = new() { TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly HyperlinkButton _openUrl = new() { IsVisible = false };
+    private readonly HyperlinkButton _openUrl = DesktopApp.CreateAppUrlButton();
     private readonly StackPanel _processIdentity;
     private readonly TextBlock _processIdLabel = new() { VerticalAlignment = VerticalAlignment.Center };
     private string? _processIdText;
@@ -54,6 +57,7 @@ internal sealed class RuntimeOutputPanel : UserControl
         ItemsPanel = new FuncTemplate<Panel?>(static () => new VirtualizingStackPanel()),
         Margin = new Thickness(OutputHorizontalPadding, OutputVerticalPadding)
     };
+
     private readonly Button _copySelected = new() { Content = "Copy selected", IsEnabled = false };
     private SelectableTextBlock? _selection;
     private readonly Grid _outputContent;
@@ -155,7 +159,7 @@ internal sealed class RuntimeOutputPanel : UserControl
         Avalonia.Automation.AutomationProperties.SetName(this._source, "Console output source");
         DesktopApp.SetCommandHint(
             this._source,
-            "Choose whose console output to show. Numbered entries are preparation steps. Main run is the application or script."
+            "Choose which console output to display. Prep and Cleanup entries are numbered. Main run is the application or script."
         );
         this.UpdateConsoleSources(allowSourceChanges: true, initializing: true);
         if (target.WatchLog)
@@ -175,37 +179,13 @@ internal sealed class RuntimeOutputPanel : UserControl
             this._source.SelectedIndex = 0;
         }
 
-        if (Uri.TryCreate(target.Url, UriKind.Absolute, out var url) &&
-            (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps) && url.Host.Length > 0)
+        var url = CatalogActionService.ResolveOpenUrl(target);
+        this._openUrl.IsVisible = false;
+        if (url is not null)
         {
-            this._openUrl.Content = target.Name ?? CatalogIds.Local(target.Id);
             DesktopApp.SetCommandHint(this._openUrl, $"Open {url.AbsoluteUri} in your browser.");
-            Avalonia.Automation.AutomationProperties.SetName(
-                this._openUrl,
-                $"Open {target.Name ?? CatalogIds.Local(target.Id)} in browser"
-            );
-            this._openUrl.Click += async (_, _) =>
-            {
-                var step = this.SelectedSource?.StepId;
-                var current = await this._read(step);
-                if (current.Snapshot?.CanOpenUrl != true)
-                {
-                    this._openUrl.IsVisible = false;
-                    await this.RefreshAsync();
-                    return;
-                }
-
-                try
-                {
-                    using var browser = System.Diagnostics.Process.Start(
-                        new System.Diagnostics.ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }
-                    );
-                }
-                catch (System.ComponentModel.Win32Exception exception)
-                {
-                    this._status.Text = exception.Message;
-                }
-            };
+            this._openUrl.Click += async (_, _) => await ExecuteOutputActionAsync(OutputActionId.OpenUrl);
+            this.OpenUrlButton = this._openUrl;
         }
 
         this._source.SelectionChanged += async (_, _) =>
@@ -233,21 +213,78 @@ internal sealed class RuntimeOutputPanel : UserControl
         }
 
         DesktopApp.SetCommandHint(this._stdout, "Show or hide standard output written by the selected step.");
-        DesktopApp.SetCommandHint(
-            this._stderr,
-            "Show or hide standard error output, including errors written by the selected step."
-        );
+        DesktopApp.SetCommandHint(this._stderr, "Show or hide the selected step's standard error, including its error messages.");
         DesktopApp.SetCommandHint(
             this._manager,
-            "Show or hide Process Yard messages about starting, stopping, and monitoring the selected step."
+            "Show or hide ProcessYard's messages about starting, stopping, and monitoring the selected step."
         );
         this._stdout.IsCheckedChanged += async (_, _) => await this.RefreshAsync();
         this._stderr.IsCheckedChanged += async (_, _) => await this.RefreshAsync();
         this._manager.IsCheckedChanged += async (_, _) => await this.RefreshAsync();
-        DesktopApp.SetCommandHint(this._follow, "Pause automatic scrolling to the latest output.");
+        DesktopApp.SetCommandHint(this._follow, "Hold the current scroll position while new output keeps arriving.");
         DesktopApp.SetCommandHint(this._clear, "Clear the stored console output for the selected step.");
-        this._follow.Click += (_, _) => this.SetFollowing(!this._following);
-        this._clear.Click += async (_, _) =>
+        this._follow.Click += async (_, _) => await ExecuteOutputActionAsync(OutputActionId.ToggleFollow);
+        this._clear.Click += async (_, _) => await ExecuteOutputActionAsync(OutputActionId.Clear);
+        var copyAll = new Button { Content = "Copy all" };
+        DesktopApp.SetCommandHint(this._copySelected, "Select output text before copying.");
+        DesktopApp.SetCommandHint(
+            copyAll,
+            "Copy all output in the current view, with any active filters applied, to the clipboard."
+        );
+        this._copySelected.Click += async (_, _) => await ExecuteOutputActionAsync(OutputActionId.CopySelection);
+        copyAll.Click += async (_, _) => await ExecuteOutputActionAsync(OutputActionId.CopyAll);
+
+        Task ExecuteOutputActionAsync(OutputActionId action)
+        {
+            if (!Enum.IsDefined(action))
+            {
+                throw new ArgumentOutOfRangeException(nameof(action));
+            }
+
+            return action switch
+            {
+                OutputActionId.ToggleFollow => ToggleFollowAsync(),
+                OutputActionId.Clear => ClearAsync(),
+                OutputActionId.CopySelection => CopyAsync(this._selection?.SelectedText),
+                OutputActionId.CopyAll => CopyAsync(
+                    this._displayedConsole
+                        ? AnsiOutputStyle.Strip(OutputText(this._displayedLines))
+                        : OutputText(this._displayedLines)
+                ),
+                OutputActionId.OpenUrl => url is null ? Task.CompletedTask : OpenUrlAsync(url)
+            };
+        }
+
+        async Task OpenUrlAsync(Uri url)
+        {
+            var step = this.SelectedSource?.StepId;
+            var current = await this._read(step);
+            if (current.Snapshot?.CanOpenUrl != true)
+            {
+                this._openUrl.IsVisible = false;
+                await this.RefreshAsync();
+                return;
+            }
+
+            try
+            {
+                using var browser = System.Diagnostics.Process.Start(
+                    new System.Diagnostics.ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }
+                );
+            }
+            catch (System.ComponentModel.Win32Exception exception)
+            {
+                this._status.Text = exception.Message;
+            }
+        }
+
+        Task ToggleFollowAsync()
+        {
+            this.SetFollowing(!this._following);
+            return Task.CompletedTask;
+        }
+
+        async Task ClearAsync()
         {
             if (this.SelectedSource is { StepId: { } step })
             {
@@ -258,14 +295,7 @@ internal sealed class RuntimeOutputPanel : UserControl
                     this._status.Text = error;
                 }
             }
-        };
-        var copyAll = new Button { Content = "Copy all" };
-        DesktopApp.SetCommandHint(this._copySelected, "Select output text before copying.");
-        DesktopApp.SetCommandHint(copyAll, "Copy all displayed output to the clipboard.");
-        this._copySelected.Click += async (_, _) => await CopyAsync(this._selection?.SelectedText);
-        copyAll.Click += async (_, _) => await CopyAsync(
-            this._displayedConsole ? AnsiOutputStyle.Strip(OutputText(this._displayedLines)) : OutputText(this._displayedLines)
-        );
+        }
 
         async Task CopyAsync(string? text)
         {
@@ -313,11 +343,10 @@ internal sealed class RuntimeOutputPanel : UserControl
             Child = this._status,
             VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
         };
-        this._openUrl.VerticalAlignment = this._outputTabs.VerticalAlignment = toolbar.VerticalAlignment
-            = Avalonia.Layout.VerticalAlignment.Center;
+        this._outputTabs.VerticalAlignment = toolbar.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
         var outputActions = new WrapPanel
         {
-            ItemSpacing = 14, LineSpacing = 4, Children = { this._outputTabs, toolbar, this._openUrl, this._processIdentity }
+            ItemSpacing = 14, LineSpacing = 4, Children = { this._outputTabs, toolbar, this._processIdentity }
         };
         DockPanel.SetDock(this._filters, Dock.Right);
         var header = new DockPanel { Children = { this._filters, outputActions } };
@@ -372,6 +401,8 @@ internal sealed class RuntimeOutputPanel : UserControl
 
     internal Control StatusBadge { get; }
 
+    internal Control? OpenUrlButton { get; }
+
     private Source? SelectedSource => this._outputTabs.SelectedIndex == 1 ? this._logSource : this._source.SelectedItem as Source;
 
     private void UpdateConsoleSources(bool allowSourceChanges, ProcessState? state = null, bool initializing = false)
@@ -389,7 +420,8 @@ internal sealed class RuntimeOutputPanel : UserControl
         for (var index = 0; index < steps.Length; index++)
         {
             var step = steps[index];
-            var prefix = step.IsLaunch ? "Main run" : step.IsCleanup ? $"Cleanup {++cleanupNumber}" : $"Prep {++preparationNumber}";
+            var prefix = step.IsLaunch ? "Main run" :
+                step.IsCleanup ? $"Cleanup {++cleanupNumber}" : $"Prep {++preparationNumber}";
             var label = step.State is ProcessState.WaitingForLock or ProcessState.PreparationTimedOut
                 ? $"{prefix} · {step.Name} · {RuntimeStatusLabels.GetLabel(step.State)}"
                 : $"{prefix} · {step.Name}";
@@ -413,8 +445,8 @@ internal sealed class RuntimeOutputPanel : UserControl
             sourcesChanged = false;
         }
 
-        var preparationActive = latestStartedIndex >= 0 &&
-                                steps[latestStartedIndex] is { IsLaunch: false, IsCleanup: false, State: ProcessState.Preparing };
+        var preparationActive = latestStartedIndex >= 0 && steps[latestStartedIndex] is
+            { IsLaunch: false, IsCleanup: false, State: ProcessState.Preparing };
         var showPreparationConsole = false;
         if (latestStartedIndex >= 0 && steps[latestStartedIndex] is { StartedAt: { } started } latest)
         {
@@ -538,7 +570,7 @@ internal sealed class RuntimeOutputPanel : UserControl
         var snapshot = view.Snapshot;
         this.StatusBadge.Classes.Set(StoppedStatusClass, snapshot?.State == ProcessState.Stopped && view.Error is null);
         this.StatusBadge.Classes.Set(RunningStatusClass, snapshot?.State == ProcessState.Running && view.Error is null);
-        this._openUrl.IsVisible = this._openUrl.Content is not null && snapshot?.CanOpenUrl == true;
+        this._openUrl.IsVisible = this.OpenUrlButton is not null && snapshot?.CanOpenUrl == true;
         this._processIdText = snapshot?.ProcessId?.ToString(CultureInfo.InvariantCulture);
         this._processIdLabel.Text = this._processIdText is { } pid ? $"PID: {pid}" : null;
         this._processIdentity.IsVisible = this._processIdText is not null;
@@ -565,7 +597,7 @@ internal sealed class RuntimeOutputPanel : UserControl
             this._status.Text += $" · {elapsed}";
         }
 
-        DesktopApp.SetCommandHint(this.StatusBadge, $"Current runtime status. {snapshot?.StatusHint ?? this._status.Text}");
+        DesktopApp.SetCommandHint(this.StatusBadge, $"Runtime status: {snapshot?.StatusHint ?? this._status.Text}");
         if (!this._explicitSource && !this._primarySelected && this._target is { WatchLog: true, LogWatch.Primary: true } &&
             snapshot?.State is ProcessState.Running or ProcessState.Processing or ProcessState.WaitingAfterSuccess
                 or ProcessState.WaitingAfterFailure or ProcessState.StartupTimedOut)
@@ -605,7 +637,6 @@ internal sealed class RuntimeOutputPanel : UserControl
             this._metadata.Text = page is { Truncated: true } ? "Earlier output was evicted." : "";
             lines = page is null
                 ? []
-#pragma warning disable CS8524 // Unnamed output streams are filtered out before matching.
                 : page.Entries.Where(static line => Enum.IsDefined(line.Stream))
                     .Select(line => (line, display: line.Stream switch
                         {
@@ -614,7 +645,6 @@ internal sealed class RuntimeOutputPanel : UserControl
                             OutputStream.Manager => (Visible: this._manager.IsChecked == true, Prefix: ManagerLabel)
                         })
                     )
-#pragma warning restore CS8524
                     .Where(static entry => entry.display.Visible)
                     .Select(static entry => new OutputAnchorLine(entry.display.Prefix + entry.line.Text, entry.line.Sequence))
                     .ToArray();
@@ -748,10 +778,11 @@ internal sealed class RuntimeOutputPanel : UserControl
         {
             text.Text = "No output.";
         }
-        else if (chunk.Stdout is null || chunk.Stderr is null ||
-                 chunk.Stdout.IsDefault && chunk.Lines.Skip(chunk.Start).Take(chunk.Count).All(
-                     static line => line.Text.StartsWith(StdoutLabel, StringComparison.Ordinal) &&
-                                    !AnsiOutputStyle.HasTerminalSequence(line.Text)))
+        else if (chunk.Stdout is null || chunk.Stderr is null || chunk.Stdout.IsDefault && chunk.Lines.Skip(chunk.Start)
+                     .Take(chunk.Count)
+                     .All(static line => line.Text.StartsWith(StdoutLabel, StringComparison.Ordinal) &&
+                                         !AnsiOutputStyle.HasTerminalSequence(line.Text)
+                     ))
         {
             text.Text = string.Join(
                 Environment.NewLine,
@@ -773,7 +804,9 @@ internal sealed class RuntimeOutputPanel : UserControl
                 var line = chunk.Lines[index].Text;
                 if (line.StartsWith(ManagerLabel, StringComparison.Ordinal))
                 {
-                    inlines.Add(new Run(AnsiOutputStyle.Strip(line)) { Foreground = ManagerForeground, FontWeight = FontWeight.Bold });
+                    inlines.Add(
+                        new Run(AnsiOutputStyle.Strip(line)) { Foreground = ManagerForeground, FontWeight = FontWeight.Bold }
+                    );
                     continue;
                 }
 
@@ -826,16 +859,14 @@ internal sealed class RuntimeOutputPanel : UserControl
     }
 
     private static bool SamePage(OutputPage? page, OutputPage? previous)
-        => ReferenceEquals(page, previous) ||
-           page is not null && previous is not null && page.NewestSequence == previous.NewestSequence &&
-           page.OldestSequence == previous.OldestSequence && page.Truncated == previous.Truncated &&
-           page.Entries.AsSpan().SequenceEqual(previous.Entries.AsSpan());
+        => ReferenceEquals(page, previous) || page is not null && previous is not null &&
+            page.NewestSequence == previous.NewestSequence && page.OldestSequence == previous.OldestSequence &&
+            page.Truncated == previous.Truncated && page.Entries.AsSpan().SequenceEqual(previous.Entries.AsSpan());
 
     private static bool SameLog(LogObservation? log, LogObservation? previous)
-        => ReferenceEquals(log, previous) ||
-           log is not null && previous is not null && log.Revision == previous.Revision &&
-           log.Status == previous.Status && log.Path == previous.Path && log.Truncated == previous.Truncated &&
-           log.Lines.AsSpan().SequenceEqual(previous.Lines.AsSpan());
+        => ReferenceEquals(log, previous) || log is not null && previous is not null && log.Revision == previous.Revision &&
+            log.Status == previous.Status && log.Path == previous.Path && log.Truncated == previous.Truncated &&
+            log.Lines.AsSpan().SequenceEqual(previous.Lines.AsSpan());
 
     private static string OutputText(OutputAnchorLine[] lines) => lines.Length == 0
         ? "No output."
@@ -847,7 +878,9 @@ internal sealed class RuntimeOutputPanel : UserControl
         this._follow.Content = following ? "Pause follow" : "Resume follow";
         DesktopApp.SetCommandHint(
             this._follow,
-            following ? "Pause automatic scrolling to the latest output." : "Scroll to the latest output and follow new lines."
+            following
+                ? "Hold the current scroll position while new output keeps arriving."
+                : "Jump to the latest output and scroll automatically as new lines arrive."
         );
         if (following)
         {
@@ -856,7 +889,11 @@ internal sealed class RuntimeOutputPanel : UserControl
     }
 
     internal sealed record OutputView(
-        RunSnapshot? Snapshot, OutputPage? Output, LogObservation? Log, string? Error = null, RuntimeManager? Runtime = null);
+        RunSnapshot? Snapshot,
+        OutputPage? Output,
+        LogObservation? Log,
+        string? Error = null,
+        RuntimeManager? Runtime = null);
 
     private sealed record Source(string? StepId, string Label, bool IsRuntime = false)
     {
@@ -864,5 +901,9 @@ internal sealed class RuntimeOutputPanel : UserControl
     }
 
     private sealed record OutputChunk(
-        OutputAnchorLine[] Lines, int Start, int Count, AnsiOutputStyle? Stdout, AnsiOutputStyle? Stderr);
+        OutputAnchorLine[] Lines,
+        int Start,
+        int Count,
+        AnsiOutputStyle? Stdout,
+        AnsiOutputStyle? Stderr);
 }

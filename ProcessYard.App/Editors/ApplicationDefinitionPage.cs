@@ -1,8 +1,10 @@
+using ProcessYard.App.Actions;
 using System.Collections.Immutable;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using ProcessYard.App.Actions.Services;
 using ProcessYard.App.Workspace;
 using ProcessYard.Core;
 using ProcessYard.Core.Validation;
@@ -27,7 +29,7 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             idFields,
             "ID",
             CatalogIds.Local(entry.Id),
-            "The unique ID used to reference this application.",
+            "Use a unique ID for links and automation. Allowed characters are letters, digits, dots, underscores, and hyphens.",
             required: true
         );
         idFields.Children.Remove(id);
@@ -55,13 +57,18 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
         var application = Section();
         var cleanup = new PreparationFields(entry.CleanupSteps, defaultDirectory, cleanup: true) { Margin = new Thickness(12) };
         var run = new CheckBox { Content = "Run application", IsChecked = entry.RunApplication };
-        application.Children.Add(FieldLabel.WithHelp(run, "Start the executable when you start this application."));
+        application.Children.Add(
+            FieldLabel.WithHelp(
+                run,
+                "Enable to launch the configured executable after preparation. Turn off to use the entry for scripts without launching a program."
+            )
+        );
         var launch = entry.LaunchStep ?? new("launch", "Launch", null, [], WorkingDirectory: defaultDirectory);
         var launchName = Field(
             application,
             "Launch step name",
             launch.Name,
-            "The name shown for the launch step.",
+            "Label shown next to Main run in the output picker.",
             requiredWhenEnabled: true
         );
         var launchId = Field(
@@ -75,13 +82,24 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             application,
             "Application URL",
             entry.Url,
-            "An absolute HTTP or HTTPS link to open from the application details.",
+            "Enter a full HTTP or HTTPS URL. ProcessYard offers a browser shortcut when the app reaches Running.",
             required: false
         );
         var launchFields = new StackPanel { Spacing = application.Spacing, Margin = EditFormSpacing.BeforeField };
         application.Children.Add(launchFields);
-        var executable = Field(launchFields, "Executable", launch.Executable, "The program to start.", requiredWhenEnabled: true);
-        var browseExecutable = PathPicker.Browse(executable, "Browse for executable", folder: false);
+        var executable = Field(
+            launchFields,
+            "Executable",
+            launch.Executable,
+            "Enter the program path. Put its command-line options in Arguments.",
+            requiredWhenEnabled: true
+        );
+        var browseExecutable = PathPicker.Browse(
+            executable,
+            "Browse for executable",
+            folder: false,
+            "Select an existing file for Executable."
+        );
         launchFields.Children.Add(browseExecutable);
         var inheritElevation = new CheckBox { Content = ElevationFieldText.Label, IsChecked = launch.InheritElevation };
         launchFields.Children.Add(FieldLabel.WithHelp(inheritElevation, ElevationFieldText.Hint));
@@ -89,10 +107,15 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             launchFields,
             "Working directory",
             launch.WorkingDirectory,
-            "The directory the program starts in.",
+            "Relative paths used by the program resolve from this folder.",
             required: false
         );
-        var browseLaunchDirectory = PathPicker.Browse(launchDirectory, "Browse for working directory", folder: true);
+        var browseLaunchDirectory = PathPicker.Browse(
+            launchDirectory,
+            "Browse for working directory",
+            folder: true,
+            "Select the working directory where relative paths resolve."
+        );
         launchFields.Children.Add(browseLaunchDirectory);
         var initialArguments = launch.Arguments.IsDefaultOrEmpty ? "" : string.Join("\n", launch.Arguments);
         var arguments = Field(
@@ -107,16 +130,21 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             launchFields,
             "Environment overrides",
             EnvironmentFields.Format(launch.Environment),
-            "Set environment variables for the program with one NAME=value entry per line.",
+            "Set variables for the launched program, one NAME=value per line. A value here overrides the inherited value. Use NAME= to pass an empty value.",
             required: false,
             multiline: true
         );
-        var shutdown = Choice(launchFields, "Shutdown mode", launch.Shutdown, "How ProcessYard stops the executable.");
+        var shutdown = Choice(
+            launchFields,
+            "Shutdown mode",
+            launch.Shutdown,
+            "CtrlBreak sends a console break signal. CloseWindow asks the app's main window to close. ProcessYard can force the process to stop if it stays open."
+        );
         var monitoring = Choice(
             launchFields,
             "Output monitoring",
             launch.EffectiveMonitoring,
-            "Choose whether output marks startup readiness or tracks processing activity."
+            "None skips keyword checks. Startup readiness waits for the startup keyword. Continuous processing watches for processing, success, and failure markers while the app runs."
         );
         var readinessFields = new StackPanel { Spacing = application.Spacing, Margin = EditFormSpacing.BeforeField };
         readinessFields.Children.Add(new TextBlock { Text = "Startup readiness", Classes = { "section-title" } });
@@ -131,7 +159,7 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             readinessFields,
             "Startup keyword",
             launch.StartupKeyword,
-            "Output text that signals that the program is ready.",
+            "Case-sensitive console text that tells ProcessYard the program is ready, such as Now listening on:.",
             required: true
         );
         launchFields.Children.Add(readinessFields);
@@ -141,21 +169,21 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             continuousFields,
             "Success keyword",
             launch.Success,
-            "Output text that signals successful processing.",
+            "Case-sensitive console text that marks work as successful and changes the app's status to Waiting after success.",
             required: true
         );
         var failure = MarkerFields(
             continuousFields,
             "Error keyword",
             launch.Error,
-            "Output text that signals a processing failure.",
+            "Case-sensitive console text that marks work as failed and changes the app's status to Waiting after failure.",
             required: false
         );
         var processing = MarkerFields(
             continuousFields,
             "Processing keyword",
             launch.Processing,
-            "Output text that signals processing has started.",
+            "Case-sensitive console text that marks the start of work and changes the app's status to Processing.",
             required: false
         );
         launchFields.Children.Add(continuousFields);
@@ -165,7 +193,12 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
 
         var watcher = Section();
         var watch = new CheckBox { Content = "Watch log file", IsChecked = entry.WatchLog };
-        watcher.Children.Add(FieldLabel.WithHelp(watch, "Read application output from a matching log file."));
+        watcher.Children.Add(
+            FieldLabel.WithHelp(
+                watch,
+                "Add a Log tab that follows the most recently modified file matching the folder and filename mask below."
+            )
+        );
         var watchFields = Section();
         watcher.Children.Add(watchFields);
         var log = entry.LogWatch ?? new LogWatch("log", "", "*.log");
@@ -174,10 +207,15 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             watchFields,
             "Absolute folder",
             log.Folder,
-            "The folder that contains the application's log files.",
+            "Enter the full path to the folder to watch.",
             requiredWhenEnabled: true
         );
-        var browseLogFolder = PathPicker.Browse(folder, "Browse for log folder", folder: true);
+        var browseLogFolder = PathPicker.Browse(
+            folder,
+            "Browse for log folder",
+            folder: true,
+            "Select the folder that contains the logs to watch."
+        );
         watchFields.Children.Add(browseLogFolder);
         var mask = Field(
             watchFields,
@@ -190,7 +228,7 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             watchFields,
             "Fallback polling interval (seconds)",
             log.PollingSeconds.ToString(CultureInfo.InvariantCulture),
-            "How often to check for changes as a fallback. Enter zero to disable polling.",
+            "Check for log changes at this interval if file notifications miss them. Enter 0 to disable fallback polling.",
             requiredWhenEnabled: true
         );
         watchFields.Children.Add(
@@ -200,11 +238,14 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             watchFields,
             "Retained log lines",
             log.RetainedLines.ToString(CultureInfo.InvariantCulture),
-            "The maximum number of log lines to keep.",
+            "Keep this many recent lines in the Log tab.",
             requiredWhenEnabled: true
         );
         var primary = new CheckBox { Content = "Use log as primary output", IsChecked = log.Primary };
-        var primaryLabel = FieldLabel.WithHelp(primary, "Show watched log lines as the application's main output.");
+        var primaryLabel = FieldLabel.WithHelp(
+            primary,
+            "Automatically switch to the watched Log tab when the app starts running. Console output is still available."
+        );
         primaryLabel.Margin = EditFormSpacing.BeforeField;
         watchFields.Children.Add(primaryLabel);
         watch.IsCheckedChanged += (_, _) => RefreshWatcher();
@@ -333,11 +374,18 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
         var save = new Button { Content = "Save", IsDefault = true };
         this.BuildPage(originalId is null ? "Create application" : "Edit application", tabs, save, message);
         this.TrackChanges(panels);
-        save.Click += async (_, _) =>
+        save.Click += async (_, _) => await DefinitionEditorActions.SaveAsync(
+            SaveAsync,
+            saving =>
+            {
+                this.IsSaving = saving;
+                save.IsEnabled = !saving;
+            }
+        );
+
+        async Task SaveAsync()
         {
             var section = 0;
-            this.IsSaving = true;
-            save.IsEnabled = false;
             try
             {
                 section = 1;
@@ -421,11 +469,21 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             }
             catch (CatalogValidationException exception)
             {
-                int SectionFor(string field) => field.Contains("logWatch", StringComparison.OrdinalIgnoreCase) ? 3 :
-                    field.Contains("preparation", StringComparison.OrdinalIgnoreCase) ? 1 :
-                    field.Contains("cleanupSteps", StringComparison.OrdinalIgnoreCase) ? (run.IsChecked == true ? cleanupIndex : 2) :
-                    field.Contains("launch", StringComparison.OrdinalIgnoreCase) ||
-                    field.EndsWith(".url", StringComparison.OrdinalIgnoreCase) ? 2 : 0;
+                int SectionFor(string field) => field.Contains("logWatch", StringComparison.OrdinalIgnoreCase)
+                    ? 3
+                    :
+                    field.Contains("preparation", StringComparison.OrdinalIgnoreCase)
+                        ? 1
+                        :
+                        field.Contains("cleanupSteps", StringComparison.OrdinalIgnoreCase)
+                            ?
+                            (run.IsChecked == true ? cleanupIndex : 2)
+                            : field.Contains("launch", StringComparison.OrdinalIgnoreCase) || field.EndsWith(
+                                ".url",
+                                StringComparison.OrdinalIgnoreCase
+                            )
+                                ? 2
+                                : 0;
 
                 var affected = exception.Errors.Select(error => SectionFor(error.Field)).Distinct().Order().ToArray();
                 errors.Clear();
@@ -451,7 +509,9 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
                 this.IsSaving = false;
                 save.IsEnabled = true;
             }
-        };
+        }
+
+        ;
 
         void WatchField(int section, Panel parent, TextBox field, Func<string?> validate)
             => fieldFeedback.Add((section, new(parent, field, validate, () => SectionChanged(section))));
@@ -475,10 +535,13 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
                 var invalid = errors.Contains(index) || (index == 1 && preparation.HasVisitedErrors) ||
                               (index == cleanupIndex && cleanup.HasVisitedErrors) ||
                               fieldFeedback.Any(item => item.Section == index && item.Feedback.HasError);
-                var count = index == 1 ? $" ({preparation.StepCount})" :
-                    index == cleanupIndex ? $" ({cleanup.StepCount})" : "";
-                var caption = labels[index] + count + (modified ? " *" : "") + (invalid ? " (error)" : "");
-                sections[index].Header = InterfaceIcon.Label(icons[index], caption);
+                int? count = index == 1 ? preparation.StepCount : index == cleanupIndex ? cleanup.StepCount : null;
+                var markers = (modified ? " *" : "") + (invalid ? " (error)" : "");
+                var countedLabel = count is { } stepCount ? new CountedLabel(labels[index], stepCount, markers) : null;
+                var caption = countedLabel?.Caption ?? labels[index] + markers;
+                sections[index].Header = countedLabel is null
+                    ? InterfaceIcon.Label(icons[index], caption)
+                    : InterfaceIcon.Label(icons[index], countedLabel);
                 Avalonia.Automation.AutomationProperties.SetName(sections[index], caption);
             }
         }
@@ -579,7 +642,7 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             panel,
             $"{label} stream",
             initial?.Stream ?? MarkerStream.Both,
-            "Choose which output stream to check for this keyword."
+            "Choose where ProcessYard looks for this keyword: standard output, standard error, or both."
         );
         return () => text.Text is { Length: > 0 } value ? new(value, (MarkerStream)stream.SelectedItem!) : null;
     }

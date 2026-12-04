@@ -34,7 +34,8 @@ public sealed class WindowsProcessRunner : IProcessRunner
         this.powerShellLocator = PowerShellLocator.Create(this.ProbePowerShellAsync, logger);
         this.standardPowerShellLocator = PowerShellLocator.Create(
             executable => this.ProbePowerShellAsync(executable, reduceElevation: true),
-            logger);
+            logger
+        );
     }
 
     internal WindowsProcessRunner(string? consoleBreakHelper, PowerShellLocator powerShellLocator)
@@ -90,7 +91,8 @@ public sealed class WindowsProcessRunner : IProcessRunner
                     }
                     else
                     {
-                        using var detached = Process.Start(start) ?? throw new InvalidOperationException("PowerShell did not start.");
+                        using var detached = Process.Start(start) ??
+                                             throw new InvalidOperationException("PowerShell did not start.");
                     }
 
                     return null;
@@ -199,7 +201,15 @@ public sealed class WindowsProcessRunner : IProcessRunner
         {
             cancellationToken.ThrowIfCancellationRequested();
             var reduceElevation = ProcessLaunchToken.RequiresReduction(launch.InheritElevation);
-            return await this.RunAsync(start, launch.Shutdown, started, output, cancellationToken, reduceElevation, batch);
+            return await this.RunAsync(
+                start,
+                launch.Shutdown,
+                started,
+                output,
+                cancellationToken,
+                reduceElevation,
+                batch
+            );
         }
         catch (ProcessCreationException exception) when (!batch && IsExternalStartFailure(exception))
         {
@@ -266,9 +276,8 @@ public sealed class WindowsProcessRunner : IProcessRunner
         }
     }
 
-    private static bool IsExternalStartFailure(Win32Exception exception) =>
-        exception.NativeErrorCode is FileNotFoundError or PathNotFoundError or
-            BadExecutableFormatError or ExecutableMachineMismatchError or InvalidDirectoryError;
+    private static bool IsExternalStartFailure(Win32Exception exception) => exception.NativeErrorCode is FileNotFoundError
+        or PathNotFoundError or BadExecutableFormatError or ExecutableMachineMismatchError or InvalidDirectoryError;
 
     private static string DescribeLaunchFailure(
         string executable,
@@ -340,9 +349,17 @@ public sealed class WindowsProcessRunner : IProcessRunner
         using var input = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
         using var outputPipe = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
         using var errorPipe = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
-        var privateConsole = shutdown == ShutdownMode.CtrlBreak && consoleBreakHelper is not null;
+        var privateConsole = shutdown == ShutdownMode.CtrlBreak && this.consoleBreakHelper is not null;
         using var token = reduceElevation ? ProcessLaunchToken.CreateStandard() : null;
-        using var process = JobProcessLauncher.Start(start, job, input, outputPipe, errorPipe, privateConsole, token);
+        using var process = JobProcessLauncher.Start(
+            start,
+            job,
+            input,
+            outputPipe,
+            errorPipe,
+            privateConsole,
+            token
+        );
         input.DisposeLocalCopyOfClientHandle();
         if (!batch)
         {
@@ -388,7 +405,7 @@ public sealed class WindowsProcessRunner : IProcessRunner
                 using var grace = new CancellationTokenSource(GracePeriod);
                 try
                 {
-                    await ConsoleBreak.SendAsync(consoleBreakHelper!, process, grace.Token);
+                    await ConsoleBreak.SendAsync(this.consoleBreakHelper!, process, grace.Token);
                     if (batch && !process.HasExited)
                     {
                         await input.WriteAsync("Y\r\n"u8.ToArray(), grace.Token);

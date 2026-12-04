@@ -88,7 +88,8 @@ internal static partial class JobProcessLauncher
                 token,
                 true,
                 Suspended | ExtendedStartupInfo | (privateConsole ? NewConsole : NoWindow),
-                in startup);
+                in startup
+            );
             using var processHandle = new SafeProcessHandle(info.Process, ownsHandle: true);
             using var thread = new SafeFileHandle(info.Thread, ownsHandle: true);
             // CreateProcessAsUser can accept an administrator manifest when its caller is elevated.
@@ -173,8 +174,31 @@ internal static partial class JobProcessLauncher
             var startupForToken = startup;
             startupForToken.Startup.Desktop = (nint)desktop;
             var created = token is null
-                ? CreateProcess(null, mutableCommand, 0, 0, inheritHandles, flags, environmentBlock, directory, in startup, out var info)
-                : CreateProcessAsUser(token, null, mutableCommand, 0, 0, inheritHandles, flags, environmentBlock, directory, in startupForToken, out info);
+                ? CreateProcess(
+                    null,
+                    mutableCommand,
+                    0,
+                    0,
+                    inheritHandles,
+                    flags,
+                    environmentBlock,
+                    directory,
+                    in startup,
+                    out var info
+                )
+                : CreateProcessAsUser(
+                    token,
+                    null,
+                    mutableCommand,
+                    0,
+                    0,
+                    inheritHandles,
+                    flags,
+                    environmentBlock,
+                    directory,
+                    in startupForToken,
+                    out info
+                );
             if (created)
             {
                 return info;
@@ -190,7 +214,10 @@ internal static partial class JobProcessLauncher
 
                 if (error.NativeErrorCode == PrivilegeNotHeldError)
                 {
-                    throw new InvalidOperationException($"Windows could not start the process with the standard token: {error.Message}", error);
+                    throw new InvalidOperationException(
+                        $"Windows could not start the process with the standard token: {error.Message}",
+                        error
+                    );
                 }
             }
 
@@ -199,7 +226,10 @@ internal static partial class JobProcessLauncher
     }
 
     private static InvalidOperationException ElevationRequired(Win32Exception error)
-        => new("This executable requires elevation. Enable 'Inherit ProcessYard elevation' to start it from elevated ProcessYard.", error);
+        => new(
+            "This executable requires elevation. Enable 'Inherit ProcessYard elevation' to start it from elevated ProcessYard.",
+            error
+        );
 
     private static Win32Exception LastError() => new(Marshal.GetLastPInvokeError());
 

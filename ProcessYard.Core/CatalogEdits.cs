@@ -124,7 +124,8 @@ public static class CatalogEdits
         {
             Id = FreshId(),
             Name = $"{original.Name} (copy)",
-            CleanupSteps = original.CleanupSteps.IsDefault
+            CleanupSteps
+            = original.CleanupSteps.IsDefault
                 ? default
                 : original.CleanupSteps.Select(step => step with { Id = FreshId() }).ToImmutableArray(),
             PreparationSteps

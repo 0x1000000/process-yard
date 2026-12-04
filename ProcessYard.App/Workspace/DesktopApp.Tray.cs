@@ -2,6 +2,10 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using ProcessYard.App.Hosting;
+using ProcessYard.App.Actions;
+using ProcessYard.App.Actions.Enums;
+using ProcessYard.App.Actions.Models;
+using ProcessYard.App.Actions.Services;
 using ProcessYard.Core.Runtime;
 
 namespace ProcessYard.App.Workspace;
@@ -12,7 +16,10 @@ internal sealed partial class DesktopApp
     {
         const int catalogIndex = 1;
         var catalogItemCount = 0;
-        var appActions = new List<(string Id, NativeMenuItem Start, NativeMenuItem Stop)>();
+        var service = new CatalogActionService(owner.Runtime);
+        var icons = Enum.GetValues<LifecycleAppearance>()
+            .ToDictionary(static appearance => appearance, TrayLifecycleMenu.CreateIcon);
+        var refreshActions = new List<Action>();
         var subscription = new CancellationTokenSource();
         var token = subscription.Token;
         RefreshCatalog();
@@ -22,6 +29,10 @@ internal sealed partial class DesktopApp
             owner.Applications.CatalogChanged -= OnCatalogChanged;
             subscription.Cancel();
             subscription.Dispose();
+            foreach (var icon in icons.Values)
+            {
+                icon.Dispose();
+            }
         };
         _ = WatchRuntimeAsync();
 
@@ -52,11 +63,9 @@ internal sealed partial class DesktopApp
 
         void RefreshStates()
         {
-            foreach (var (id, start, stop) in appActions)
+            foreach (var refresh in refreshActions)
             {
-                var snapshot = owner.Runtime.Get(id);
-                start.IsEnabled = snapshot?.CanStart == true;
-                stop.IsEnabled = snapshot?.CanStop == true;
+                refresh();
             }
         }
 
@@ -72,7 +81,7 @@ internal sealed partial class DesktopApp
             }
 
             catalogItemCount = 0;
-            appActions.Clear();
+            refreshActions.Clear();
             if (groups.Contains(null) || apps.Contains(null))
             {
                 menu.Items.Insert(catalogIndex + catalogItemCount++, new NativeMenuItemSeparator());
@@ -94,11 +103,16 @@ internal sealed partial class DesktopApp
                 foreach (var group in groups[parentId])
                 {
                     var submenu = new NativeMenu();
-                    submenu.Items.Add(Action("Start included", async () => await owner.Runtime.StartFolderAsync(group.Id)));
-                    submenu.Items.Add(Action("Stop group", async () => await owner.Runtime.StopFolderAsync(group.Id)));
-                    if (groups.Contains(group.Id) || apps.Contains(group.Id))
+                    var hasChildren = groups.Contains(group.Id) || apps.Contains(group.Id);
+                    AddLifecycle(
+                        submenu,
+                        CatalogActionSubject.Folder(group.Id),
+                        "Start",
+                        hasChildren ? new NativeMenuItemSeparator() : null
+                    );
+
+                    if (hasChildren)
                     {
-                        submenu.Items.Add(new NativeMenuItemSeparator());
                         foreach (var entry in Entries(group.Id))
                         {
                             submenu.Items.Add(entry);
@@ -112,39 +126,26 @@ internal sealed partial class DesktopApp
 
         NativeMenuItem AppMenu(ManagedApplicationRow app)
         {
-            var id = app.Occurrence.Id;
             var submenu = new NativeMenu();
-            var start = Action(
-                "Start",
-                async () =>
-                {
-                    if (owner.Runtime.Get(id)?.CanStart == true)
-                    {
-                        await owner.Runtime.StartAsync(id);
-                    }
-                }
-            );
-            var stop = Action(
-                "Stop",
-                async () =>
-                {
-                    if (owner.Runtime.Get(id)?.CanStop == true)
-                    {
-                        await owner.Runtime.StopAsync(id);
-                    }
-                }
-            );
-            appActions.Add((id, start, stop));
-            submenu.Items.Add(start);
-            submenu.Items.Add(stop);
+            AddLifecycle(submenu, CatalogActionSubject.Entry(app.Occurrence.Id), app.Target.RunApplication ? "Start" : "Run");
             return new NativeMenuItem(app.Name) { Menu = submenu };
         }
 
-        static NativeMenuItem Action(string label, Func<Task> run)
+        void AddLifecycle(
+            NativeMenu submenu,
+            CatalogActionSubject subject,
+            string startLabel,
+            NativeMenuItemSeparator? separator = null)
         {
-            var item = new NativeMenuItem(label);
-            item.Click += async (_, _) => await run();
-            return item;
+            refreshActions.Add(
+                TrayLifecycleMenu.Add(
+                    submenu,
+                    () => service.Describe(subject, startLabel),
+                    id => token.IsCancellationRequested ? Task.CompletedTask : service.ExecuteLifecycleAsync(subject, id, token),
+                    separator,
+                    appearance => icons[appearance]
+                )
+            );
         }
     }
 }

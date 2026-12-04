@@ -42,7 +42,7 @@ public sealed class CatalogTransactionTests
         {
             await File.WriteAllTextAsync(path, """{"groups":[],"applications":[]}""");
             var store = await CatalogStore.OpenAsync(path);
-            await using (var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            await using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 var failure = await Record.ExceptionAsync(()
                     => store.CommitAsync(catalog => CatalogEdits.SaveGroup(catalog, new("local", "Local", null, [])))

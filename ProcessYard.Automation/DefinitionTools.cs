@@ -12,9 +12,11 @@ internal static class DefinitionTools
 {
     private const string List = "list_definitions";
     private const string Get = "get_definition";
-    private const string StepFieldsDescription =
-        " Group and app preparationSteps and app cleanupSteps accept runCondition (OnSuccess, OnFailure, Always) and lockKeys (comma-separated identifiers matching [A-Za-z_][A-Za-z0-9_]*, acquired in Wait mode)." +
-        " Launch, preparation, and cleanup steps accept inheritElevation (boolean, default false). When true, the step runs elevated if ProcessYard is elevated.";
+
+    private const string StepFieldsDescription
+        = " Group and app preparationSteps and app cleanupSteps accept runCondition (OnSuccess, OnFailure, Always) and lockKeys (comma-separated identifiers matching [A-Za-z_][A-Za-z0-9_]*, acquired in Wait mode)." +
+          " Launch, preparation, and cleanup steps accept inheritElevation (boolean, default false). When true, the step runs elevated if ProcessYard is elevated.";
+
     private const string Create = "create_definition";
     private const string Update = "update_definition";
     private const string Move = "move_definition";
@@ -57,7 +59,8 @@ internal static class DefinitionTools
         ),
         Describe(
             Update,
-            "Merge a partial update into the current saved definition. Supplied step arrays replace the saved arrays." + StepFieldsDescription,
+            "Merge a partial update into the current saved definition. Supplied step arrays replace the saved arrays." +
+            StepFieldsDescription,
             $$$""" "{{{KindParameter}}}","{{{AutomationParameterNames.Id}}}","{{{PatchParameter}}}" """,
             IdentitySchema + $$$""" ,"{{{PatchParameter}}}":{"type":"object"} """
         ),

@@ -92,14 +92,16 @@ internal static partial class CatalogTools
         services.AddMcpServer()
             .WithHttpTransport(options => options.Stateless = true)
             .WithMessageFilters(filters => filters.AddIncomingFilter(next => (context, cancellationToken) =>
-                {
-                    if (context.JsonRpcMessage is JsonRpcRequest)
                     {
-                        countRequest?.Invoke();
-                    }
+                        if (context.JsonRpcMessage is JsonRpcRequest)
+                        {
+                            countRequest?.Invoke();
+                        }
 
-                    return next(context, cancellationToken);
-                }))
+                        return next(context, cancellationToken);
+                    }
+                )
+            )
             .WithListToolsHandler((request, _) =>
                 {
                     var start = Stopwatch.GetTimestamp();

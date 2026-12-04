@@ -40,8 +40,15 @@ internal static partial class ExecutableRunLevel
 
             try
             {
-                return QueryActCtx(0, handle, 0, RunLevelInformation, out var level, (nuint)sizeof(RunLevel), out _) &&
-                       level.RequestedLevel == RequireAdministrator;
+                return QueryActCtx(
+                    0,
+                    handle,
+                    0,
+                    RunLevelInformation,
+                    out var level,
+                    (nuint)sizeof(RunLevel),
+                    out _
+                ) && level.RequestedLevel == RequireAdministrator;
             }
             finally
             {
@@ -75,7 +82,10 @@ internal static partial class ExecutableRunLevel
     [LibraryImport(NativeLibraryNames.Kernel32, EntryPoint = "QueryFullProcessImageNameW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static unsafe partial bool QueryFullProcessImageName(
-        SafeProcessHandle process, uint flags, char* image, ref uint length);
+        SafeProcessHandle process,
+        uint flags,
+        char* image,
+        ref uint length);
 
     [LibraryImport(NativeLibraryNames.Kernel32, EntryPoint = "CreateActCtxW")]
     private static partial nint CreateActCtx(in ActivationContext context);
@@ -83,7 +93,13 @@ internal static partial class ExecutableRunLevel
     [LibraryImport(NativeLibraryNames.Kernel32, EntryPoint = "QueryActCtxW")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool QueryActCtx(
-        uint flags, nint context, nint subInstance, uint informationClass, out RunLevel info, nuint size, out nuint written);
+        uint flags,
+        nint context,
+        nint subInstance,
+        uint informationClass,
+        out RunLevel info,
+        nuint size,
+        out nuint written);
 
     [LibraryImport(NativeLibraryNames.Kernel32)]
     private static partial void ReleaseActCtx(nint context);

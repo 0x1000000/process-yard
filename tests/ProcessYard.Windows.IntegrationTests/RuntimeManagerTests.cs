@@ -639,22 +639,26 @@ public sealed class RuntimeManagerTests
         {
             var store = await CatalogStore.OpenAsync(Path.Combine(directory.FullName, "catalog.json"));
             var script = new Entry(
-                "script", "Script", null, null,
+                "script",
+                "Script",
+                null,
+                null,
                 [new("step", "Step", "exit 0"), new("disabled", "Disabled", "exit 9", Enabled: false)],
                 RunApplication: false
             );
             await store.CommitAsync(_ => new([], [script]));
             var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var runner = new PreparationRunner(async (_, token) =>
-            {
-                entered.SetResult();
-                if (cancel)
                 {
-                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
-                }
+                    entered.SetResult();
+                    if (cancel)
+                    {
+                        await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                    }
 
-                return exitCode ?? throw new InvalidOperationException("Runner failed.");
-            });
+                    return exitCode ?? throw new InvalidOperationException("Runner failed.");
+                }
+            );
             await using var runtime = new RuntimeManager(store, runner, new());
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var start = runtime.StartAsync(script.Id);
@@ -696,21 +700,42 @@ public sealed class RuntimeManagerTests
             var store = await CatalogStore.OpenAsync(Path.Combine(directory.FullName, "catalog.json"));
             var step = new Preparation("hold", "Hold", "Write-Output started; Start-Sleep -Seconds 60") { LockKeys = "db" };
             var folder = new Group("root", "Root", null, shared ? [step] : []);
-            var hold = new Entry("hold", "Hold", null, new(folder.Id),
-                shared ? [new("local", "Local", "Write-Output unexpected")] : [step], RunApplication: false);
-            var next = new Entry("next", "Next", null, new(folder.Id, DisregardGroupSteps: true),
-                [new Preparation("next", "Next", "Write-Output acquired") { LockKeys = "db" }], RunApplication: false);
-            var warmup = new Entry("warmup", "Warmup", null, null,
-                [new("warmup", "Warmup", "exit 0")], RunApplication: false);
+            var hold = new Entry(
+                "hold",
+                "Hold",
+                null,
+                new(folder.Id),
+                shared ? [new("local", "Local", "Write-Output unexpected")] : [step],
+                RunApplication: false
+            );
+            var next = new Entry(
+                "next",
+                "Next",
+                null,
+                new(folder.Id, DisregardGroupSteps: true),
+                [new Preparation("next", "Next", "Write-Output acquired") { LockKeys = "db" }],
+                RunApplication: false
+            );
+            var warmup = new Entry(
+                "warmup",
+                "Warmup",
+                null,
+                null,
+                [new("warmup", "Warmup", "exit 0")],
+                RunApplication: false
+            );
             await store.CommitAsync(_ => new([folder], [hold, next, warmup]));
-            await using var runtime = new RuntimeManager(store, new WindowsProcessRunner(),
-                new() { PreparationLockTimeoutTenths = timeoutTenths });
+            await using var runtime = new RuntimeManager(
+                store,
+                new WindowsProcessRunner(),
+                new() { PreparationLockTimeoutTenths = timeoutTenths }
+            );
             var deadline = TimeSpan.FromSeconds(15);
             Assert.True((await runtime.StartAsync(warmup.Id).WaitAsync(deadline)).Succeeded);
 
             Assert.Equal(new WorkResult(false, expected), await runtime.StartAsync(hold.Id).WaitAsync(deadline));
             var steps = runtime.Describe(hold.Id)!.Steps!;
-            var observed = Assert.Single(steps, static item => item.Name is "Hold" or "Root · Hold");
+            var observed = Assert.Single(steps, static item => item.Name is "Hold" or "Root ï¿½ Hold");
             if (shared)
             {
                 Assert.Null(Assert.Single(steps, static item => item.Id == "local").StartedAt);
@@ -720,7 +745,10 @@ public sealed class RuntimeManagerTests
             Assert.NotNull(observed.StartedAt);
             Assert.Null(observed.ExitCode);
             var output = runtime.ReadOutput(hold.Id, observed.Id)!.Entries;
-            Assert.Equal(["started"], output.Where(static line => line.Stream == OutputStream.Stdout).Select(static line => line.Text));
+            Assert.Equal(
+                ["started"],
+                output.Where(static line => line.Stream == OutputStream.Stdout).Select(static line => line.Text)
+            );
             Assert.Contains(expected, output.Select(static line => line.Text));
             Assert.True((await runtime.StartAsync(next.Id).WaitAsync(deadline)).Succeeded);
         }
@@ -747,18 +775,19 @@ public sealed class RuntimeManagerTests
             var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var runner = new PreparationRunner(async (step, token) =>
-            {
-                if (step.Id != "holder")
                 {
-                    Assert.Equal("follower", step.Id);
+                    if (step.Id != "holder")
+                    {
+                        Assert.Equal("follower", step.Id);
+                        return 0;
+                    }
+
+                    entered.SetResult();
+                    using var registration = token.Register(() => stopping.SetResult());
+                    await release.Task;
                     return 0;
                 }
-
-                entered.SetResult();
-                using var registration = token.Register(() => stopping.SetResult());
-                await release.Task;
-                return 0;
-            });
+            );
             await using var runtime = new RuntimeManager(store, runner, new() { PreparationLockTimeoutTenths = timeoutTenths });
             var deadline = TimeSpan.FromSeconds(10);
             var hold = runtime.StartAsync(holder.Id);
@@ -787,8 +816,14 @@ public sealed class RuntimeManagerTests
             directory.Delete(recursive: true);
         }
 
-        static Entry MakeApp(string id, string name) =>
-            new(id, name, null, null, [new Preparation(id, name, "exit 0") { LockKeys = "db" }], RunApplication: false);
+        static Entry MakeApp(string id, string name) => new(
+            id,
+            name,
+            null,
+            null,
+            [new Preparation(id, name, "exit 0") { LockKeys = "db" }],
+            RunApplication: false
+        );
     }
 
     [Theory]
@@ -801,16 +836,29 @@ public sealed class RuntimeManagerTests
         {
             var store = await CatalogStore.OpenAsync(Path.Combine(directory.FullName, "catalog.json"));
             var executable = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Console", "ProcessYard.TestConsole.exe");
-            var app = new Entry("app", "App", null, null, [],
-                LaunchStep: new("launch", "Launch", executable, ["echo", exitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)]),
+            var app = new Entry(
+                "app",
+                "App",
+                null,
+                null,
+                [],
+                LaunchStep: new(
+                    "launch",
+                    "Launch",
+                    executable,
+                    ["echo", exitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)]
+                ),
                 CleanupSteps:
                 [
                     new("success", "Success", "exit 4"),
                     new("recover", "Recover", "exit 0", RunCondition: StepRunCondition.OnFailure),
                     new("disabled", "Disabled", "exit 99", Enabled: false, RunCondition: StepRunCondition.Always),
                     new("always", "Always", "Write-Output cleaned; exit 8", RunCondition: StepRunCondition.Always)
-                        { LockKeys = "database" }
-                ]);
+                    {
+                        LockKeys = "database"
+                    }
+                ]
+            );
             await store.CommitAsync(_ => new([], [app]));
             await using var runtime = new RuntimeManager(store, new WindowsProcessRunner(), new());
             var deadline = TimeSpan.FromSeconds(15);
@@ -828,8 +876,11 @@ public sealed class RuntimeManagerTests
             Assert.Equal(ProcessState.Stopped, steps["disabled"].State);
             Assert.True(steps["always"].IsCleanup);
             Assert.Equal(8, steps["always"].ExitCode);
-            Assert.Equal("cleaned", Assert.Single(runtime.ReadOutput(app.Id, "always")!.Entries,
-                static line => line.Stream == OutputStream.Stdout).Text);
+            Assert.Equal(
+                "cleaned",
+                Assert.Single(runtime.ReadOutput(app.Id, "always")!.Entries, static line => line.Stream == OutputStream.Stdout)
+                    .Text
+            );
         }
         finally
         {
@@ -846,13 +897,19 @@ public sealed class RuntimeManagerTests
         try
         {
             var store = await CatalogStore.OpenAsync(Path.Combine(directory.FullName, "catalog.json"));
-            var app = new Entry("app", "App", null, null, [],
+            var app = new Entry(
+                "app",
+                "App",
+                null,
+                null,
+                [],
                 LaunchStep: new("launch", "Launch", "fixture.exe", []),
                 CleanupSteps:
                 [
                     new("cleanup", "Cleanup", "exit 0"),
                     new("remaining", "Remaining", "exit 0", RunCondition: StepRunCondition.Always)
-                ]);
+                ]
+            );
             await store.CommitAsync(_ => new([], [app]));
             var runner = new CleanupRunner();
             await using var runtime = new RuntimeManager(store, runner, new());
@@ -907,9 +964,15 @@ public sealed class RuntimeManagerTests
             var executable = stop
                 ? Path.Combine(AppContext.BaseDirectory, "Fixtures", "Console", "ProcessYard.TestConsole.exe")
                 : Path.Combine(directory.FullName, "missing.exe");
-            var app = new Entry("app", "App", null, null, [],
+            var app = new Entry(
+                "app",
+                "App",
+                null,
+                null,
+                [],
                 LaunchStep: new("launch", "Launch", executable, ["hold", "exit"]),
-                CleanupSteps: [new("cleanup", "Cleanup", "exit 7", RunCondition: StepRunCondition.Always)]);
+                CleanupSteps: [new("cleanup", "Cleanup", "exit 7", RunCondition: StepRunCondition.Always)]
+            );
             await store.CommitAsync(_ => new([], [app]));
             await using var runtime = new RuntimeManager(store, new WindowsProcessRunner(), new());
             var deadline = TimeSpan.FromSeconds(10);
@@ -936,9 +999,20 @@ public sealed class RuntimeManagerTests
         try
         {
             var store = await CatalogStore.OpenAsync(Path.Combine(directory.FullName, "catalog.json"));
-            var group = new Group("group", "Group", null,
-                [new("group-fail", "Fail", "exit 3"), new("group-recover", "Recover", "exit 0", RunCondition: StepRunCondition.OnFailure)]);
-            var app = new Entry("script", "Script", null, new(group.Id),
+            var group = new Group(
+                "group",
+                "Group",
+                null,
+                [
+                    new("group-fail", "Fail", "exit 3"),
+                    new("group-recover", "Recover", "exit 0", RunCondition: StepRunCondition.OnFailure)
+                ]
+            );
+            var app = new Entry(
+                "script",
+                "Script",
+                null,
+                new(group.Id),
                 [
                     new("fail", "Fail", "exit 4"),
                     new("skip", "Skip", "exit 9"),
@@ -947,7 +1021,8 @@ public sealed class RuntimeManagerTests
                     new("skip-last", "Skip last", "exit 0", Enabled: false, RunCondition: StepRunCondition.Always)
                 ],
                 RunApplication: false,
-                CleanupSteps: [new("dormant", "Dormant", "exit 0", RunCondition: StepRunCondition.Always)]);
+                CleanupSteps: [new("dormant", "Dormant", "exit 0", RunCondition: StepRunCondition.Always)]
+            );
             await store.CommitAsync(_ => new([group], [app]));
             await using var runtime = new RuntimeManager(store, new WindowsProcessRunner(), new());
             var result = await runtime.StartAsync(app.Id).WaitAsync(TimeSpan.FromSeconds(15));
@@ -958,7 +1033,8 @@ public sealed class RuntimeManagerTests
             Assert.Equal(
                 [("group:group-fail", 3), ("group:group-recover", 0), ("fail", 4), ("recover", 0), ("last", 7)],
                 snapshot.Steps!.Where(static step => step.ExitCode.HasValue)
-                    .Select(static step => (step.Id, step.ExitCode.GetValueOrDefault())));
+                    .Select(static step => (step.Id, step.ExitCode.GetValueOrDefault()))
+            );
             Assert.DoesNotContain(runtime.Describe(app.Id)!.Steps!, static step => step.IsCleanup);
         }
         finally
@@ -970,10 +1046,15 @@ public sealed class RuntimeManagerTests
     private sealed class CleanupRunner : IProcessRunner
     {
         public TaskCompletionSource CleanupStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public TaskCompletionSource CleanupStopping { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public TaskCompletionSource ReleaseCleanup { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public int LaunchCount { get; private set; }
+
         public int CleanupCount { get; private set; }
+
         public int RemainingCount { get; private set; }
 
         public async Task<int?> PrepareAsync(Preparation step, Action<OutputStream, string> output, CancellationToken token)
@@ -992,7 +1073,11 @@ public sealed class RuntimeManagerTests
             return 0;
         }
 
-        public async Task<int> LaunchAsync(Launch launch, Action started, Action<OutputStream, string> output, CancellationToken token)
+        public async Task<int> LaunchAsync(
+            Launch launch,
+            Action started,
+            Action<OutputStream, string> output,
+            CancellationToken token)
         {
             this.LaunchCount++;
             started();
@@ -1011,7 +1096,10 @@ public sealed class RuntimeManagerTests
             => prepare(step, cancellationToken);
 
         public Task<int> LaunchAsync(
-            Launch launch, Action started, Action<OutputStream, string> output, CancellationToken cancellationToken)
+            Launch launch,
+            Action started,
+            Action<OutputStream, string> output,
+            CancellationToken cancellationToken)
             => throw new InvalidOperationException("A script-only entry cannot launch an application.");
     }
 }

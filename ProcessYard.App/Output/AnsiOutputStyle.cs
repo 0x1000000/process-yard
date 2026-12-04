@@ -21,8 +21,8 @@ internal sealed partial class AnsiOutputStyle(IBrush defaultForeground)
     private bool _italic;
     private bool _underlined;
 
-    internal bool IsDefault => this._foreground is null && this._background is null &&
-                               !this._bold && !this._dim && !this._italic && !this._underlined;
+    internal bool IsDefault => this._foreground is null && this._background is null && !this._bold && !this._dim &&
+                               !this._italic && !this._underlined;
 
     internal static string Strip(string text) => TerminalSequence().Replace(text, "");
 

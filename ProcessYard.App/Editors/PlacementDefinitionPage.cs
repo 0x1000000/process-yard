@@ -1,5 +1,7 @@
+using ProcessYard.App.Actions;
 using Avalonia;
 using Avalonia.Controls;
+using ProcessYard.App.Actions.Services;
 using ProcessYard.App.Workspace;
 using ProcessYard.Core;
 using ProcessYard.Core.Validation;
@@ -72,7 +74,7 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
             this._fields,
             "Environment variables",
             EnvironmentFields.Format(group.Environment),
-            "Enter one NAME=value per line. Descendant apps inherit these values. Remove a line to let an ancestor's value apply. Use NAME= for an empty value.",
+            "Enter one NAME=value per line for apps in this group and its subgroups. Remove a line to let the nearest ancestor's value apply. Use NAME= to override it with an empty value.",
             required: false,
             multiline: true
         );
@@ -91,25 +93,26 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
         preparation.Margin = EditFormSpacing.BeforeField;
         this._fields.Children.Add(preparation);
         this.AddSave(() =>
-        {
-            if (!EnvironmentFields.TryRead(environment.Text, group.Environment, out var variables))
             {
-                return Task.FromResult<string?>(EnvironmentFields.InvalidOverride);
-            }
-
-            return save(
-                group with
+                if (!EnvironmentFields.TryRead(environment.Text, group.Environment, out var variables))
                 {
-                    Id = CatalogIds.Qualify(source?.Namespace, this._id.Text?.Trim() ?? ""),
-                    Name = name.Text?.Trim() ?? "",
-                    Description = string.IsNullOrWhiteSpace(description.Text) ? null : description.Text.Trim(),
-                    GroupBehavior = this._placement.Value,
-                    PreparationSteps = preparation.Read(),
-                    Environment = variables
-                },
-                this._namespace?.Text?.Trim() ?? ""
-            );
-        });
+                    return Task.FromResult<string?>(EnvironmentFields.InvalidOverride);
+                }
+
+                return save(
+                    group with
+                    {
+                        Id = CatalogIds.Qualify(source?.Namespace, this._id.Text?.Trim() ?? ""),
+                        Name = name.Text?.Trim() ?? "",
+                        Description = string.IsNullOrWhiteSpace(description.Text) ? null : description.Text.Trim(),
+                        GroupBehavior = this._placement.Value,
+                        PreparationSteps = preparation.Read(),
+                        Environment = variables
+                    },
+                    this._namespace?.Text?.Trim() ?? ""
+                );
+            }
+        );
     }
 
     internal PlacementDefinitionPage(Catalog catalog, Entry link, Func<Entry, Task<string?>> save, string? groupNamespace = null)
@@ -125,10 +128,12 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
             = choices.FirstOrDefault(choice => StringComparer.OrdinalIgnoreCase.Equals(choice.Id, link.TargetId)) ??
               choices.FirstOrDefault();
         this._fields.Children.Add(
-            new FieldLabel(target, "Target application", "The application this shortcut opens.", required: true)
-            {
-                Margin = EditFormSpacing.BeforeField
-            }
+            new FieldLabel(
+                target,
+                "Target application",
+                "Choose the existing app the link points to. Opening the link shows the target's details and output, and its run controls act on that target.",
+                required: true
+            ) { Margin = EditFormSpacing.BeforeField }
         );
         this._fields.Children.Add(target);
         this.AddSave(() => save(
@@ -163,7 +168,7 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
                 this._fields,
                 "Namespace",
                 groupNamespace ?? "",
-                "A prefix for the IDs defined in this group file.",
+                "Prefix IDs from this file so they can coexist with the same local IDs in other files.",
                 required: false
             );
         }
@@ -173,7 +178,13 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
 
     private void AddIdField(Panel panel, string? groupNamespace)
     {
-        AddField(panel, this._id, "ID", "The unique ID used to reference this catalog item.", required: true);
+        AddField(
+            panel,
+            this._id,
+            "ID",
+            "Use a unique catalog ID. Allowed characters are letters, digits, dots, underscores, and hyphens.",
+            required: true
+        );
         _ = new FieldFeedback(
             panel,
             this._id,
@@ -187,7 +198,13 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
         panel.Children.Insert(index, DefinitionIdField.WithPrefix(this._id, groupNamespace, this._namespace));
     }
 
-    private static TextBox Field(Panel panel, string label, string? value, string hint, bool required, bool multiline = false)
+    private static TextBox Field(
+        Panel panel,
+        string label,
+        string? value,
+        string hint,
+        bool required,
+        bool multiline = false)
     {
         var field = new TextBox { Text = value, AcceptsReturn = multiline, MinHeight = multiline ? MultilineFieldMinHeight : 0 };
         AddField(panel, field, label, hint, required);
@@ -211,10 +228,17 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
         var save = new Button { Content = "Save", IsDefault = true };
         this.BuildPage(this._title, new ScrollViewer { Content = FormCard(this._fields) }, save, message);
         this.TrackChanges(this._fields);
-        save.Click += async (_, _) =>
+        save.Click += async (_, _) => await DefinitionEditorActions.SaveAsync(
+            SaveAsync,
+            saving =>
+            {
+                this.IsSaving = saving;
+                save.IsEnabled = !saving;
+            }
+        );
+
+        async Task SaveAsync()
         {
-            this.IsSaving = true;
-            save.IsEnabled = false;
             try
             {
                 if (!CatalogValidation.IsValidId(this._id.Text?.Trim() ?? "") ||
@@ -242,12 +266,7 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
             {
                 message.Text = exception.Message;
             }
-            finally
-            {
-                this.IsSaving = false;
-                save.IsEnabled = true;
-            }
-        };
+        }
     }
 
     private sealed record TargetChoice(string Id, string Label)

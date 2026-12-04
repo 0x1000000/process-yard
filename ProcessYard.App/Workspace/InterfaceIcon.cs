@@ -22,6 +22,17 @@ internal static class InterfaceIcon
         => icon.Bind(StyledElement.ThemeProperty, new DynamicResourceExtension(key + "Icon"));
 
     internal static Control Label(string key, string label, bool onAccent = false, double? iconSize = null)
+        => Label(
+            key,
+            new TextBlock
+            {
+                Text = label, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis
+            },
+            onAccent,
+            iconSize
+        );
+
+    internal static Control Label(string key, Control label, bool onAccent = false, double? iconSize = null)
     {
         var icon = Create(key);
         if (onAccent)
@@ -34,19 +45,7 @@ internal static class InterfaceIcon
             : icon;
         glyph.Margin = new Thickness(0, 0, 7, 0);
         DockPanel.SetDock(glyph, Dock.Left);
-        return new DockPanel
-        {
-            Children =
-            {
-                glyph,
-                new TextBlock
-                {
-                    Text = label,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                }
-            }
-        };
+        return new DockPanel { Children = { glyph, label } };
     }
 
     internal static void SetButtonLabel(Button button, string icon, string label, bool onAccent = false)

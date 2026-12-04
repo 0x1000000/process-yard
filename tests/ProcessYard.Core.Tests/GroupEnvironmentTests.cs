@@ -20,16 +20,17 @@ public sealed class GroupEnvironmentTests
             {
                 Environment = Variables(("LEVEL", "parent"), ("PHYSICAL", "yes"), ("EMPTY", ""))
             };
-            var child = new Group("child", "Child", new(parent.Id), [])
-            {
-                Environment = Variables(("level", "child"))
-            };
+            var child = new Group("child", "Child", new(parent.Id), []) { Environment = Variables(("level", "child")) };
             var visual = new Group("visual", "Visual", null, [])
             {
                 Environment = Variables(("LEVEL", "visual"), ("VISUAL", "yes"))
             };
             var nested = new Group("nested", "Nested", new(visual.Id), []);
-            var app = new Entry("app", "App", null, new(child.Id, DisregardGroupSteps: true),
+            var app = new Entry(
+                "app",
+                "App",
+                null,
+                new(child.Id, DisregardGroupSteps: true),
                 [new("prep", "Prep", "exit 0", Environment: Variables(("physical", "prep")))],
                 LaunchStep: new("launch", "Launch", "fixture.exe", [], Environment: Variables(("empty", "launch")))
             );
@@ -49,16 +50,35 @@ public sealed class GroupEnvironmentTests
             await runtime.StopAsync(app.Id).WaitAsync(timeout);
 
             Assert.True(Assert.Single(await runtime.StartFolderAsync(visual.Id).WaitAsync(timeout)).Result.Succeeded);
-            AssertEnvironment(runner.PreparationEnvironment,
-                ("LEVEL", "visual"), ("PHYSICAL", "prep"), ("EMPTY", ""), ("VISUAL", "yes"));
-            AssertEnvironment(runner.LaunchEnvironment,
-                ("LEVEL", "visual"), ("PHYSICAL", "yes"), ("EMPTY", "launch"), ("VISUAL", "yes"));
+            AssertEnvironment(
+                runner.PreparationEnvironment,
+                ("LEVEL", "visual"),
+                ("PHYSICAL", "prep"),
+                ("EMPTY", ""),
+                ("VISUAL", "yes")
+            );
+            AssertEnvironment(
+                runner.LaunchEnvironment,
+                ("LEVEL", "visual"),
+                ("PHYSICAL", "yes"),
+                ("EMPTY", "launch"),
+                ("VISUAL", "yes")
+            );
 
             await store.CommitAsync(catalog => CatalogEdits.SaveGroup(
-                catalog, visual with { Environment = Variables(("VISUAL", "yes")) }, visual.Id));
+                    catalog,
+                    visual with { Environment = Variables(("VISUAL", "yes")) },
+                    visual.Id
+                )
+            );
             Assert.True((await runtime.RestartAsync(link.Id).WaitAsync(timeout)).Succeeded);
-            AssertEnvironment(runner.LaunchEnvironment,
-                ("LEVEL", "child"), ("PHYSICAL", "yes"), ("EMPTY", "launch"), ("VISUAL", "yes"));
+            AssertEnvironment(
+                runner.LaunchEnvironment,
+                ("LEVEL", "child"),
+                ("PHYSICAL", "yes"),
+                ("EMPTY", "launch"),
+                ("VISUAL", "yes")
+            );
         }
         finally
         {
@@ -72,10 +92,7 @@ public sealed class GroupEnvironmentTests
     [InlineData("NAME", "name")]
     public void RejectsInvalidGroupEnvironmentNames(string first, string second)
     {
-        var group = new Group("group", "Group", null, [])
-        {
-            Environment = Variables((first, ""), (second, "value"))
-        };
+        var group = new Group("group", "Group", null, []) { Environment = Variables((first, ""), (second, "value")) };
         var exception = Assert.Throws<CatalogValidationException>(() => CatalogValidation.Validate(new([group], [])));
         Assert.Equal("groups[group].environment", Assert.Single(exception.Errors).Field);
     }
@@ -86,8 +103,8 @@ public sealed class GroupEnvironmentTests
     public void RejectsDuplicateKeysInCatalogJson(string duplicate)
     {
         var json = $$$"""
-            {"groups":[{"id":"group","name":"Group","environment":{"NAME":"first","{{{duplicate}}}":"second"}}],"applications":[]}
-            """;
+                      {"groups":[{"id":"group","name":"Group","environment":{"NAME":"first","{{{duplicate}}}":"second"}}],"applications":[]}
+                      """;
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize(json, CatalogDocumentJson.Default.CatalogDocument));
     }
 
@@ -109,6 +126,7 @@ public sealed class GroupEnvironmentTests
     private sealed class RecordingRunner : IProcessRunner
     {
         internal ImmutableDictionary<string, string>? PreparationEnvironment { get; private set; }
+
         internal ImmutableDictionary<string, string>? LaunchEnvironment { get; private set; }
 
         public Task<int?> PrepareAsync(Preparation step, Action<OutputStream, string> output, CancellationToken cancellationToken)

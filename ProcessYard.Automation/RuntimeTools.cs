@@ -33,6 +33,7 @@ internal static class RuntimeTools
     private const int MaxWaitSeconds = 2_147_483;
 
     private static readonly string ActionWaitSchema = "{" + AutomationToolSchemas.WaitProperty + "}";
+
     private static readonly string RegexSchema = FormattableString.Invariant(
         $$$"""{"type":"string","maxLength":{{{OutputRegex.MaxPatternCharacters}}},"description":"{{{OutputRegex.DialectDescription}}}"}"""
     );
@@ -123,19 +124,29 @@ internal static class RuntimeTools
                     );
                 case GetLogOutputTool:
                     var maxLines = (int)(Number(
-                        AutomationParameterNames.MaxLines, OutputReadLimits.MaxLogLines, OutputReadLimits.MinLines
+                        AutomationParameterNames.MaxLines,
+                        OutputReadLimits.MaxLogLines,
+                        OutputReadLimits.MinLines
                     ) ?? AutomationDefaults.LogLines);
                     if (arguments.ContainsKey(LineRegexParameter))
                     {
-                        if (!OutputRegex.TryCreate(Pattern(LineRegexParameter), cancellationToken, out var filter, out var filterError))
+                        if (!OutputRegex.TryCreate(
+                                Pattern(LineRegexParameter),
+                                cancellationToken,
+                                out var filter,
+                                out var filterError
+                            ))
                         {
                             return CatalogTools.Result(filterError, true);
                         }
 
                         var retained = runtime.ReadRetainedLog(id);
-                        return retained is null ? CatalogTools.Result(AutomationMessages.ManagedAppNotFound, true) :
+                        return retained is null
+                            ? CatalogTools.Result(AutomationMessages.ManagedAppNotFound, true)
+                            :
                             filter.Filter(retained, maxLines) is { } filteredLog
-                                ? CatalogTools.Result(JsonSerializer.Serialize(filteredLog, RuntimeJson.Default.LogObservation))
+                                ?
+                                CatalogTools.Result(JsonSerializer.Serialize(filteredLog, RuntimeJson.Default.LogObservation))
                                 : CatalogTools.Result(OutputRegex.ScanLimitMessage, true);
                     }
 
@@ -153,20 +164,31 @@ internal static class RuntimeTools
                 case GetStepOutputTool:
                     var stepId = RequiredString(AutomationParameterNames.StepId);
                     var after = Number(AfterSequenceParameter, long.MaxValue);
-                    var limit = (int)(Number(AutomationParameterNames.Limit, OutputReadLimits.MaxStepLines, OutputReadLimits.MinLines)
-                                      ?? OutputReadLimits.DefaultStepLines);
+                    var limit = (int)(Number(
+                        AutomationParameterNames.Limit,
+                        OutputReadLimits.MaxStepLines,
+                        OutputReadLimits.MinLines
+                    ) ?? OutputReadLimits.DefaultStepLines);
                     var through = Number(ThroughSequenceParameter, long.MaxValue);
                     if (arguments.ContainsKey(LineRegexParameter))
                     {
-                        if (!OutputRegex.TryCreate(Pattern(LineRegexParameter), cancellationToken, out var filter, out var filterError))
+                        if (!OutputRegex.TryCreate(
+                                Pattern(LineRegexParameter),
+                                cancellationToken,
+                                out var filter,
+                                out var filterError
+                            ))
                         {
                             return CatalogTools.Result(filterError, true);
                         }
 
                         var retained = runtime.ReadRetainedOutput(id, stepId);
-                        return retained is null ? MissingStep() :
+                        return retained is null
+                            ? MissingStep()
+                            :
                             filter.Filter(retained, after, through, limit) is { } filteredPage
-                                ? CatalogTools.Result(JsonSerializer.Serialize(filteredPage, ToolJson.Default.FilteredOutputPage))
+                                ?
+                                CatalogTools.Result(JsonSerializer.Serialize(filteredPage, ToolJson.Default.FilteredOutputPage))
                                 : CatalogTools.Result(OutputRegex.ScanLimitMessage, true);
                     }
 
@@ -244,9 +266,9 @@ internal static class RuntimeTools
                 ? text
                 : throw new ArgumentException($"Supply {name}.");
 
-        string Pattern(string name) =>
-            arguments.TryGetValue(name, out var value) && value.ValueKind == JsonValueKind.String &&
-            value.GetString() is { } pattern
+        string Pattern(string name)
+            => arguments.TryGetValue(name, out var value) && value.ValueKind == JsonValueKind.String &&
+               value.GetString() is { } pattern
                 ? pattern
                 : throw new ArgumentException($"Supply {name} as a string.");
 

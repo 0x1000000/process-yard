@@ -20,8 +20,7 @@ internal sealed class GroupEnvironmentJsonConverter : JsonConverter<ImmutableDic
         var environment = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var property in document.RootElement.EnumerateObject())
         {
-            if (property.Value.ValueKind != JsonValueKind.String ||
-                property.Value.GetString() is not { } variable ||
+            if (property.Value.ValueKind != JsonValueKind.String || property.Value.GetString() is not { } variable ||
                 !environment.TryAdd(property.Name, variable))
             {
                 throw new JsonException("Supply each group environment variable once with a string value.");
@@ -31,10 +30,7 @@ internal sealed class GroupEnvironmentJsonConverter : JsonConverter<ImmutableDic
         return environment.ToImmutable();
     }
 
-    public override void Write(
-        Utf8JsonWriter writer,
-        ImmutableDictionary<string, string> value,
-        JsonSerializerOptions options)
+    public override void Write(Utf8JsonWriter writer, ImmutableDictionary<string, string> value, JsonSerializerOptions options)
     {
         writer.WriteStartObject();
         foreach (var (name, variable) in value)

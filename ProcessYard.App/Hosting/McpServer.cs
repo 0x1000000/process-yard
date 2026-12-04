@@ -8,10 +8,7 @@ using ProcessYard.Core.Runtime;
 
 namespace ProcessYard.App.Hosting;
 
-internal sealed class McpServer(
-    ManagerSession session,
-    Action shutdown,
-    ILoggerFactory logging) : IAsyncDisposable
+internal sealed class McpServer(ManagerSession session, Action shutdown, ILoggerFactory logging) : IAsyncDisposable
 {
     private readonly SemaphoreSlim _transition = new(1);
     private readonly ILogger<McpServer> _logger = logging.CreateLogger<McpServer>();
@@ -27,12 +24,12 @@ internal sealed class McpServer(
 
     internal bool IsChanging { get; private set; }
 
-    internal bool HasPendingListenerSettings(ManagerSettings saved) =>
-        this._listeningSettings is { } active &&
-        (active.Binding != saved.Binding || active.Token != saved.Token);
+    internal bool HasPendingListenerSettings(ManagerSettings saved) => this._listeningSettings is { } active &&
+                                                                       (active.Binding != saved.Binding ||
+                                                                        active.Token != saved.Token);
 
-    internal Task StartAutomaticallyAsync() =>
-        session.Settings.AutomationEnabled ? this.StartAsync(session.Settings) : Task.CompletedTask;
+    internal Task StartAutomaticallyAsync()
+        => session.Settings.AutomationEnabled ? this.StartAsync(session.Settings) : Task.CompletedTask;
 
     internal async Task StartAsync(ManagerSettings saved)
     {
@@ -60,21 +57,35 @@ internal sealed class McpServer(
                 // All launches use the configured bearer token so existing MCP clients can reconnect.
                 // Publish the bind result and release the lifecycle gate without waiting for the UI thread.
                 this._host = await AutomationHost.StartAsync(
-                    session.Catalog, saved, session.Runtime, shutdown, this.Interactions, logging, this.Status.CountRequest
-                ).ConfigureAwait(false);
+                        session.Catalog,
+                        saved,
+                        session.Runtime,
+                        shutdown,
+                        this.Interactions,
+                        logging,
+                        this.Status.CountRequest
+                    )
+                    .ConfigureAwait(false);
                 this._listeningSettings = saved;
                 this.Status.State = McpListenerState.Listening;
             }
-            catch (Exception exception) when (exception is IOException or SocketException && McpServerStatus.IsPortError(exception))
+            catch (Exception exception) when (exception is IOException or SocketException &&
+                                              McpServerStatus.IsPortError(exception))
             {
                 this.Status.State = McpListenerState.PortError;
-                this._logger.LogError("MCP could not listen on TCP port {Port} ({ErrorCode})",
-                    this.Status.Endpoint?.Port, exception.HResult);
+                this._logger.LogError(
+                    "MCP could not listen on TCP port {Port} ({ErrorCode})",
+                    this.Status.Endpoint?.Port,
+                    exception.HResult
+                );
             }
             catch (Exception exception)
             {
-                this._logger.LogError("MCP could not start ({ErrorType}, {ErrorCode})",
-                    exception.GetType().Name, exception.HResult);
+                this._logger.LogError(
+                    "MCP could not start ({ErrorType}, {ErrorCode})",
+                    exception.GetType().Name,
+                    exception.HResult
+                );
                 throw;
             }
             finally
@@ -125,8 +136,11 @@ internal sealed class McpServer(
             }
             catch (Exception exception)
             {
-                this._logger.LogError("MCP could not stop ({ErrorType}, {ErrorCode})",
-                    exception.GetType().Name, exception.HResult);
+                this._logger.LogError(
+                    "MCP could not stop ({ErrorType}, {ErrorCode})",
+                    exception.GetType().Name,
+                    exception.HResult
+                );
                 throw;
             }
             finally

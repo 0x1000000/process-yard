@@ -37,7 +37,6 @@ internal static class RuntimeStatusLabels
         return end is { } finished ? RunElapsedTime.Format(RunElapsedTime.Between(started, finished)) : null;
     }
 
-#pragma warning disable CS8524 // Runtime snapshots contain only defined process states.
     internal static string GetLabel(ProcessState state) => state switch
     {
         ProcessState.Stopped => "Stopped",
@@ -55,9 +54,7 @@ internal static class RuntimeStatusLabels
         ProcessState.Failed => "Failed",
         ProcessState.Completed => "Completed"
     };
-#pragma warning restore CS8524
 
-#pragma warning disable CS8524 // Runtime snapshots contain only defined script results.
     internal static string GetLabel(ScriptRunResult result) => result switch
     {
         ScriptRunResult.NotRun => "Not run yet",
@@ -65,5 +62,4 @@ internal static class RuntimeStatusLabels
         ScriptRunResult.Failed => "Failed",
         ScriptRunResult.Cancelled => "Cancelled"
     };
-#pragma warning restore CS8524
 }

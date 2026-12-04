@@ -60,8 +60,20 @@ internal sealed class PlacementFields : StackPanel
             )
         );
         this.Children.Add(this._parent);
-        this.Children.Add(FieldLabel.WithHelp(this._include, "Include this item when you start or stop its group."));
-        this.Children.Add(FieldLabel.WithHelp(this._parallel, "Allow this item to start alongside other items in the group."));
+        this.Children.Add(
+            FieldLabel.WithHelp(
+                this._include,
+                groupId is null
+                    ? "Include this item when its group starts or restarts. Group Stop can still stop a running item when this is off."
+                    : "Include this group when its parent starts, stops, or restarts. Stop All can still stop its running apps."
+            )
+        );
+        this.Children.Add(
+            FieldLabel.WithHelp(
+                this._parallel,
+                "Allow this item to start alongside other items in its group, without waiting for its turn in the sequential startup order."
+            )
+        );
         this.Children.Add(FieldLabel.WithHelp(this._ignore, "Skip preparation from ancestor groups when starting this item."));
     }
 

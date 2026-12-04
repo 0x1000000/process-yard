@@ -5,16 +5,11 @@ internal static class ElevationFieldText
     internal const string Label = "Inherit ProcessYard elevation";
 
     internal const string Hint = """
-        If ProcessYard is running as administrator, check this box to give
-        this step administrator privileges. Leave it unchecked (the default)
-        to run the step with standard privileges.
-
-        The step uses ProcessYard's Windows account, including when you
-        started ProcessYard with different credentials.
-
-        If ProcessYard is running with standard privileges, either setting
-        runs the step with standard privileges. The checkbox never triggers
-        a Windows elevation prompt. Steps that require administrator
-        privileges can fail when run with standard privileges.
-        """;
+                                 The step uses the Windows account running ProcessYard, including if
+                                 you launched it with different credentials. By default it runs with
+                                 standard privileges. Check this to inherit administrator privileges
+                                 when ProcessYard already has them. The setting never opens an
+                                 elevation prompt. A step that needs administrator privileges can
+                                 fail when run with standard privileges.
+                                 """;
 }

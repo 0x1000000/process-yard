@@ -65,18 +65,17 @@ public sealed record Preparation(
 
     public bool InheritElevation { get; init; }
 
-#pragma warning disable CS8524 // The catalog validates named conditions.
     internal bool ShouldRun(bool previousSucceeded) => this.Enabled && (this.RunCondition switch
     {
         StepRunCondition.OnSuccess => previousSucceeded,
         StepRunCondition.OnFailure => !previousSucceeded,
         StepRunCondition.Always => true
     });
-#pragma warning restore CS8524
 
     internal string[] GetLockKeys() => this.Mode == PreparationMode.Wait && this.LockKeys is { } keys
         ? keys.Split(LockKeySeparator, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray()
         : [];
 }
 

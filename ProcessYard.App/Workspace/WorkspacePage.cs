@@ -25,14 +25,19 @@ internal abstract class WorkspacePage : UserControl
             {
                 var cancel = new Button { Classes = { "command" } };
                 InterfaceIcon.SetButtonLabel(cancel, "Cancel", "Cancel");
-                DesktopApp.SetCommandHint(cancel, $"Leave {title} (Esc). You will be asked before discarding unsaved changes.");
+                DesktopApp.SetCommandHint(
+                    cancel,
+                    $"Leave {title} and return to the previous page (Esc). If you have unsaved edits, you'll be asked before they're discarded."
+                );
                 cancel.Click += (_, _) => this.Finish(false);
                 actions.Children.Add(cancel);
             }
 
             save.Classes.Add("accent");
             InterfaceIcon.SetButtonLabel(save, "Save", "Save", onAccent: true);
-            var saveHint = $"Save changes in {title} (Enter).";
+            var saveHint = isRootPage
+                ? $"Save changes in {title} (Enter)."
+                : $"Save changes in {title} and return to the previous page (Enter).";
             DesktopApp.SetCommandHint(save, saveHint);
             save.PropertyChanged += (_, args) =>
             {
@@ -64,7 +69,7 @@ internal abstract class WorkspacePage : UserControl
             Avalonia.Automation.AutomationProperties.SetName(back, "Back");
             DesktopApp.SetCommandHint(
                 back,
-                $"Return to the previous page (Esc). You will be asked before discarding unsaved changes."
+                $"Return to the previous page from {title} (Esc). If you have unsaved edits, you'll be asked before they're discarded."
             );
             back.Click += (_, _) => this.Finish(false);
             header.Children.Add(back);
@@ -134,7 +139,8 @@ internal abstract class WorkspacePage : UserControl
                 .Where(static control => control is TextBox or CheckBox or ComboBox);
 
         (Control, object?)[] Capture()
-            => Controls().Select(static control => (control, control switch
+            => Controls()
+                .Select(static control => (control, control switch
                     {
                         TextBox text => (object?)text.Text,
                         CheckBox check => check.IsChecked,

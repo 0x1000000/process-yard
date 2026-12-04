@@ -165,6 +165,10 @@
     <ControlTheme x:Key="LinkedFolderIcon" TargetType="ContentControl" BasedOn="{StaticResource FolderIcon}">
         <Setter Property="Content" Value="{StaticResource FolderFileMark}" />
     </ControlTheme>
+    <StreamGeometry x:Key="FolderUpMark">M8.5 13.5L12 10L15.5 13.5 M12 10V17</StreamGeometry>
+    <ControlTheme x:Key="FolderUpIcon" TargetType="ContentControl" BasedOn="{StaticResource FolderIcon}">
+        <Setter Property="Content" Value="{StaticResource FolderUpMark}" />
+    </ControlTheme>
     <ControlTheme x:Key="LinkIcon" TargetType="ContentControl">
         <Setter Property="Template">
             <ControlTemplate>
@@ -175,6 +179,16 @@
                               StrokeLineCap="Round" StrokeJoin="Round" />
                     </Canvas>
                 </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="OpenExternalIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Path Width="18" Height="18" Stretch="Uniform" IsHitTestVisible="False"
+                      Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                      Data="M12 4H4V20H20V12 M13 4H20V11 M20 4L10 14" />
             </ControlTemplate>
         </Setter>
     </ControlTheme>
@@ -196,6 +210,21 @@
                               StrokeLineCap="Round" />
                     </Canvas>
                 </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="MonitorAddIcon" TargetType="ContentControl" BasedOn="{StaticResource MonitorIcon}">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Grid Width="18" Height="18" IsHitTestVisible="False">
+                    <ContentControl Theme="{StaticResource MonitorIcon}" Foreground="{TemplateBinding Foreground}" />
+                    <Viewbox>
+                        <Canvas Width="24" Height="24">
+                            <Path Data="M8 10H16 M12 6V14" Stroke="{TemplateBinding Foreground}"
+                                  StrokeThickness="2" StrokeLineCap="Round" />
+                        </Canvas>
+                    </Viewbox>
+                </Grid>
             </ControlTemplate>
         </Setter>
     </ControlTheme>
@@ -235,13 +264,16 @@
             <ControlTemplate>
                 <Viewbox Width="14" Height="14" IsHitTestVisible="False">
                     <Canvas Width="24" Height="24">
-                        <Path Data="M6.01221 9C6.11299 11.4506 6.87561 12 9.65202 12H14.348C17.1244 12 17.887 11.4506 17.9878 9 M12 15V12"
-                              Stroke="{TemplateBinding Foreground}"
-                              StrokeThickness="2" StrokeLineCap="Round" />
-                        <Path Data="M3 6 A3 3 0 1 0 9 6 A3 3 0 1 0 3 6 Z M15 6 A3 3 0 1 0 21 6 A3 3 0 1 0 15 6 Z M9 18 A3 3 0 1 0 15 18 A3 3 0 1 0 9 18 Z"
-                              Fill="{TemplateBinding Foreground}" Opacity="0.1" />
-                        <Path Data="M3 6 A3 3 0 1 0 9 6 A3 3 0 1 0 3 6 Z M15 6 A3 3 0 1 0 21 6 A3 3 0 1 0 15 6 Z M9 18 A3 3 0 1 0 15 18 A3 3 0 1 0 9 18 Z"
-                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                        <Path
+                            Data="M6.01221 9C6.11299 11.4506 6.87561 12 9.65202 12H14.348C17.1244 12 17.887 11.4506 17.9878 9 M12 15V12"
+                            Stroke="{TemplateBinding Foreground}"
+                            StrokeThickness="2" StrokeLineCap="Round" />
+                        <Path
+                            Data="M3 6 A3 3 0 1 0 9 6 A3 3 0 1 0 3 6 Z M15 6 A3 3 0 1 0 21 6 A3 3 0 1 0 15 6 Z M9 18 A3 3 0 1 0 15 18 A3 3 0 1 0 9 18 Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.1" />
+                        <Path
+                            Data="M3 6 A3 3 0 1 0 9 6 A3 3 0 1 0 3 6 Z M15 6 A3 3 0 1 0 21 6 A3 3 0 1 0 15 6 Z M9 18 A3 3 0 1 0 15 18 A3 3 0 1 0 9 18 Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
                     </Canvas>
                 </Viewbox>
             </ControlTemplate>
@@ -383,10 +415,12 @@
             <ControlTemplate>
                 <Viewbox Width="18" Height="18" IsHitTestVisible="False">
                     <Canvas Width="24" Height="24">
-                        <Path Data="M8 3.5H16Q17.2 3.5 17.8 4.55L21.4 10.95Q22 12 21.4 13.05L17.8 19.45Q17.2 20.5 16 20.5H8Q6.8 20.5 6.2 19.45L2.6 13.05Q2 12 2.6 10.95L6.2 4.55Q6.8 3.5 8 3.5Z"
-                              Fill="{TemplateBinding Foreground}" Opacity="0.18" />
-                        <Path Data="M8 3.5H16Q17.2 3.5 17.8 4.55L21.4 10.95Q22 12 21.4 13.05L17.8 19.45Q17.2 20.5 16 20.5H8Q6.8 20.5 6.2 19.45L2.6 13.05Q2 12 2.6 10.95L6.2 4.55Q6.8 3.5 8 3.5Z"
-                              Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                        <Path
+                            Data="M8 3.5H16Q17.2 3.5 17.8 4.55L21.4 10.95Q22 12 21.4 13.05L17.8 19.45Q17.2 20.5 16 20.5H8Q6.8 20.5 6.2 19.45L2.6 13.05Q2 12 2.6 10.95L6.2 4.55Q6.8 3.5 8 3.5Z"
+                            Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Path
+                            Data="M8 3.5H16Q17.2 3.5 17.8 4.55L21.4 10.95Q22 12 21.4 13.05L17.8 19.45Q17.2 20.5 16 20.5H8Q6.8 20.5 6.2 19.45L2.6 13.05Q2 12 2.6 10.95L6.2 4.55Q6.8 3.5 8 3.5Z"
+                            Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
                     </Canvas>
                 </Viewbox>
             </ControlTemplate>

@@ -61,6 +61,7 @@ internal sealed class SettingsPage : WorkspacePage
             definition,
             "Select a catalog file",
             folder: false,
+            hint: "Select the JSON file to use as the application catalog.",
             newFileName: ProfileFileNames.Catalog,
             label: "Browse..."
         );
@@ -70,7 +71,12 @@ internal sealed class SettingsPage : WorkspacePage
         catalog.Children.Add(fileRow);
         var automationFields = Section("Local automation (MCP)");
         var automation = new CheckBox { Content = "Start MCP when ProcessYard launches", IsChecked = settings.AutomationEnabled };
-        automationFields.Children.Add(FieldLabel.WithHelp(automation, "Apply this preference by saving and restarting ProcessYard."));
+        automationFields.Children.Add(
+            FieldLabel.WithHelp(
+                automation,
+                "Controls whether the MCP listener starts automatically with ProcessYard. Save and restart ProcessYard to apply the preference."
+            )
+        );
         var savedSettings = settings;
         Action? refreshMcpControls = null;
         if (mcp is not null)
@@ -79,12 +85,9 @@ internal sealed class SettingsPage : WorkspacePage
             var stop = new Button { Content = "Stop MCP" };
             var listenerStatus = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
             var listenerHint = new TextBlock { Classes = { "secondary" }, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
-            automationFields.Children.Add(new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                Children = { start, stop, listenerStatus }
-            });
+            automationFields.Children.Add(
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { start, stop, listenerStatus } }
+            );
             automationFields.Children.Add(listenerHint);
             start.Click += async (_, _) =>
             {
@@ -117,12 +120,19 @@ internal sealed class SettingsPage : WorkspacePage
                 var canControlListener = !this.HasChanges && !this.IsSaving;
                 var hasValidToken = ManagerSettingsValidation.IsValidToken(savedSettings.Token);
                 start.IsVisible = stop.IsVisible = canControlListener;
-                listenerHint.Text = this.IsSaving ? "Saving settings…"
-                    : this.HasChanges ? "Save or undo your changes to use the MCP controls."
-                    : !hasValidToken
-                        ? "Enter and save a valid bearer token, then start MCP."
-                    : mcp.HasPendingListenerSettings(savedSettings) ? "Stop and start MCP to apply the saved connection settings."
-                    : null;
+                listenerHint.Text = this.IsSaving
+                    ? "Saving settings…"
+                    :
+                    this.HasChanges
+                        ? "Save or revert your edits to use the MCP controls."
+                        :
+                        !hasValidToken
+                            ? "Enter and save a valid bearer token, then start MCP."
+                            :
+                            mcp.HasPendingListenerSettings(savedSettings)
+                                ?
+                                "Restart the MCP listener to apply saved connection settings."
+                                : null;
                 listenerHint.IsVisible = listenerHint.Text is not null;
                 start.IsEnabled = !mcp.IsChanging && state != McpListenerState.Listening && hasValidToken;
                 stop.IsEnabled = !mcp.IsChanging && state == McpListenerState.Listening;
@@ -139,32 +149,43 @@ internal sealed class SettingsPage : WorkspacePage
             Width = McpPortInputWidth,
             MaxLength = MaxMcpPortDigits
         };
-        automationFields.Children.Add(new FieldLabel(
-            port,
-            "MCP TCP port",
-            "The TCP port for the local MCP endpoint. The listener uses the saved port the next time it starts.",
-            required: true
-        ));
+        automationFields.Children.Add(
+            new FieldLabel(
+                port,
+                "MCP TCP port",
+                "The TCP port for the local MCP endpoint. The listener uses the saved port the next time it starts.",
+                required: true
+            )
+        );
         var host = loopback.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{loopback}]" : loopback.ToString();
         var prefix = $"{Uri.UriSchemeHttp}://{host}:";
         var endpointPrefix = new TextBlock { Text = prefix, VerticalAlignment = VerticalAlignment.Center };
         var endpointSuffix = new TextBlock { Text = AutomationPaths.Mcp, VerticalAlignment = VerticalAlignment.Center };
         var copyUrl = ClipboardButton.Create(
             "Copy MCP URL",
-            "Copy the MCP endpoint URL.",
+            "Copy the local MCP endpoint URL to paste into your client configuration.",
             () => TryGetPort(out var number) ? BindingFor(number) + AutomationPaths.Mcp : null
         );
         var testPort = new Button { Content = "Test port", VerticalAlignment = VerticalAlignment.Center };
         var portStatus = new TextBlock
         {
-            Classes = { "secondary" }, VerticalAlignment = VerticalAlignment.Center,
+            Classes = { "secondary" },
+            VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis
         };
         var portRow = new Grid
         {
             ColumnDefinitions = new("Auto,Auto,Auto,Auto,Auto,*"),
             ColumnSpacing = 8,
-            Children = { endpointPrefix, port, endpointSuffix, copyUrl, testPort, portStatus }
+            Children =
+            {
+                endpointPrefix,
+                port,
+                endpointSuffix,
+                copyUrl,
+                testPort,
+                portStatus
+            }
         };
         Grid.SetColumn(port, 1);
         Grid.SetColumn(endpointSuffix, 2);
@@ -174,7 +195,8 @@ internal sealed class SettingsPage : WorkspacePage
         automationFields.Children.Add(portRow);
         port.TextChanging += (_, _) =>
         {
-            if (port.Text is { } input && (input.Length > MaxMcpPortDigits || input.Any(static digit => !char.IsAsciiDigit(digit))))
+            if (port.Text is { } input &&
+                (input.Length > MaxMcpPortDigits || input.Any(static digit => !char.IsAsciiDigit(digit))))
             {
                 port.Text = new string(input.Where(char.IsAsciiDigit).Take(MaxMcpPortDigits).ToArray());
             }
@@ -186,16 +208,15 @@ internal sealed class SettingsPage : WorkspacePage
             if (TryGetPort(out var number))
             {
                 var endpoint = new IPEndPoint(loopback, number);
-                portStatus.Text = mcpStatus is { State: McpListenerState.Listening } &&
-                                  endpoint.Equals(mcpStatus.Endpoint)
+                portStatus.Text = mcpStatus is { State: McpListenerState.Listening } && endpoint.Equals(mcpStatus.Endpoint)
                     ? "In use by ProcessYard"
                     : TestPort(endpoint);
             }
         };
 
-        bool TryGetPort(out int number) =>
-            int.TryParse(port.Text?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out number) &&
-            number is >= MinimumMcpPort and <= IPEndPoint.MaxPort;
+        bool TryGetPort(out int number)
+            => int.TryParse(port.Text?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out number) &&
+               number is >= MinimumMcpPort and <= IPEndPoint.MaxPort;
 
         string BindingFor(int number) => prefix + number.ToString(CultureInfo.InvariantCulture);
 
@@ -208,17 +229,22 @@ internal sealed class SettingsPage : WorkspacePage
         var header = new TextBlock { Text = AuthorizationHeader, VerticalAlignment = VerticalAlignment.Center };
         var copyHeader = ClipboardButton.Create(
             "Copy Authorization header name",
-            "Copy the Authorization header name.",
+            "Copy Authorization for the client's header-name field.",
             static () => AuthorizationHeader
         );
         var separator = new TextBlock { Text = ":", VerticalAlignment = VerticalAlignment.Center };
         var token = new TextBox { Text = settings.Token ?? "", PasswordChar = '*' };
         automationFields.Children.Add(
-            new FieldLabel(token, "Bearer token", "The saved credential used for all MCP sessions.", required: true)
+            new FieldLabel(
+                token,
+                "Bearer token",
+                "The saved credential for all MCP sessions. Clients send it in the Authorization header.",
+                required: true
+            )
         );
         var copyToken = ClipboardButton.Create(
             "Copy bearer token",
-            "Copy the Authorization header value.",
+            "Copy the full Bearer value for the client's Authorization header.",
             () => string.IsNullOrEmpty(token.Text) ? null : $"{BearerScheme} {token.Text}"
         );
         var reveal = new CheckBox { Content = "Reveal bearer token" };
@@ -256,14 +282,14 @@ internal sealed class SettingsPage : WorkspacePage
             retention,
             "Retained lines per step",
             settings.RetainedLines.ToString(CultureInfo.InvariantCulture),
-            "The maximum number of output lines kept for each step.",
+            "Set the maximum number of lines retained per step. Older output is dropped when either retention limit is reached.",
             required: true
         );
         var characters = Field(
             retention,
             "Retained characters per step",
             settings.RetainedCharacters.ToString(CultureInfo.InvariantCulture),
-            "The maximum number of output characters kept for each step.",
+            "Set the maximum number of characters retained per step. Older output is dropped when either retention limit is reached.",
             required: true
         );
         retention.Children.Add(new TextBlock { Text = "Manager settings apply after restart.", Classes = { "secondary" } });
@@ -273,14 +299,14 @@ internal sealed class SettingsPage : WorkspacePage
         var logging = settings.InternalLogging ?? new InternalLoggingSettings();
         var loggingFields = Section("Internal Logging");
         var loggingEnabled = new CheckBox { Content = "Enable internal logging", IsChecked = logging.Enabled };
-        loggingFields.Children.Add(FieldLabel.WithHelp(loggingEnabled, "Write application diagnostics to rolling files."));
+        loggingFields.Children.Add(FieldLabel.WithHelp(loggingEnabled, "Save ProcessYard diagnostics to rotating files."));
         var minimumLevel = new ComboBox
         {
             ItemsSource = Enum.GetValues<LogLevel>().Where(static level => level != LogLevel.None).ToArray(),
             SelectedItem = logging.MinimumLevel
         };
         loggingFields.Children.Add(
-            new FieldLabel(minimumLevel, "Minimum level", "The lowest severity written to disk.", required: true)
+            new FieldLabel(minimumLevel, "Minimum level", "Record this severity and anything more severe.", required: true)
         );
         loggingFields.Children.Add(minimumLevel);
         var logSize = Field(
@@ -294,7 +320,7 @@ internal sealed class SettingsPage : WorkspacePage
             loggingFields,
             "Retained log files",
             logging.RetainedFileCount.ToString(CultureInfo.InvariantCulture),
-            "The number of operational log files to keep, including the active file.",
+            "Keep this many diagnostic files, including the one being written.",
             required: true
         );
         if (logDirectory is not null)
@@ -317,7 +343,7 @@ internal sealed class SettingsPage : WorkspacePage
             preparation,
             "Preparation lock timeout",
             PreparationLockTimeout.Format(settings.PreparationLockTimeoutTenths),
-            "Maximum time a locked preparation may spend waiting and running, in HH:mm:ss.fff.",
+            "Set the total time a step with lock keys can spend waiting for the keys and running after it acquires them. Enter the duration as HH:mm:ss.fff.",
             required: true
         );
 
@@ -394,10 +420,7 @@ internal sealed class SettingsPage : WorkspacePage
                     ? null
                     : catalogPath,
                 new(loggingEnabled.IsChecked == true, level, size, count)
-            )
-            {
-                PreparationLockTimeoutTenths = lockTimeoutTenths
-            };
+            ) { PreparationLockTimeoutTenths = lockTimeoutTenths };
             if (ManagerSettingsValidation.Validate(candidate) is { } error)
             {
                 logger?.LogWarning("Settings save rejected by profile validation");
@@ -465,9 +488,7 @@ internal sealed class SettingsPage : WorkspacePage
         }
         catch (SocketException exception) when (McpServerStatus.IsPortError(exception))
         {
-            return exception.SocketErrorCode == SocketError.AddressAlreadyInUse
-                ? "Port in use"
-                : "Cannot bind to port";
+            return exception.SocketErrorCode == SocketError.AddressAlreadyInUse ? "Port in use" : "Cannot bind to port";
         }
     }
 }

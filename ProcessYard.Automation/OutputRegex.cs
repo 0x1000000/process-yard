@@ -12,8 +12,10 @@ internal sealed class OutputRegex(Regex regex, long startedAt, CancellationToken
 {
     internal const int MaxPatternCharacters = 512;
     internal const int MaxMatches = 100;
-    internal const string DialectDescription =
-        "Uses standard .NET regex syntax with RegexOptions.NonBacktracking. Lookaround and backreferences are unsupported. Invalid or unsupported patterns return a tool error.";
+
+    internal const string DialectDescription
+        = "Uses standard .NET regex syntax with RegexOptions.NonBacktracking. Lookaround and backreferences are unsupported. Invalid or unsupported patterns return a tool error.";
+
     internal const string ScanLimitMessage = "The regex scan reached its resource limit.";
 
     private const int MatchTimeoutMilliseconds = 50;
@@ -40,8 +42,11 @@ internal sealed class OutputRegex(Regex regex, long startedAt, CancellationToken
         {
             var startedAt = Stopwatch.GetTimestamp();
             search = new(
-                new Regex(pattern, RegexOptions.NonBacktracking | RegexOptions.CultureInvariant,
-                    TimeSpan.FromMilliseconds(MatchTimeoutMilliseconds)),
+                new Regex(
+                    pattern,
+                    RegexOptions.NonBacktracking | RegexOptions.CultureInvariant,
+                    TimeSpan.FromMilliseconds(MatchTimeoutMilliseconds)
+                ),
                 startedAt,
                 cancellationToken
             );
@@ -98,8 +103,7 @@ internal sealed class OutputRegex(Regex regex, long startedAt, CancellationToken
 
         return Result(null);
 
-        FilteredOutputPage Result(long? next) =>
-            new(entries.ToImmutable(), page.OldestSequence, endpoint, page.Truncated, next);
+        FilteredOutputPage Result(long? next) => new(entries.ToImmutable(), page.OldestSequence, endpoint, page.Truncated, next);
     }
 
     internal LogObservation? Filter(LogObservation log, int limit)
@@ -177,7 +181,9 @@ internal sealed class OutputRegex(Regex regex, long startedAt, CancellationToken
                 }
 
                 var match = enumerator.Current;
-                matches.Add(new(match.Index, match.Length, input.Substring(match.Index, Math.Min(match.Length, MaxExcerptCharacters))));
+                matches.Add(
+                    new(match.Index, match.Length, input.Substring(match.Index, Math.Min(match.Length, MaxExcerptCharacters)))
+                );
             }
         }
         catch (RegexMatchTimeoutException)

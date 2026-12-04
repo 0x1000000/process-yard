@@ -74,7 +74,7 @@ public sealed class CatalogPersistenceTests
             Assert.Equal(0, changes);
             Assert.Equal(path, Assert.Single(Directory.GetFiles(directory.FullName)));
 
-            using (var catalogReader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 var error = await Record.ExceptionAsync(() => store.CommitAsync(Rename));
                 Assert.True(error is IOException or UnauthorizedAccessException, error?.ToString());

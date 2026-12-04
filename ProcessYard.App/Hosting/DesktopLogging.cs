@@ -62,7 +62,6 @@ internal sealed class DesktopLogging : ILoggingFailureListener, IDisposable
                 return;
             }
 
-#pragma warning disable CS8524 // The configuration validator rejects unnamed values.
             this._level.MinimumLevel = settings.MinimumLevel switch
             {
                 LogLevel.Trace => LogEventLevel.Verbose,
@@ -73,7 +72,6 @@ internal sealed class DesktopLogging : ILoggingFailureListener, IDisposable
                 LogLevel.Critical => LogEventLevel.Fatal,
                 LogLevel.None => throw new InvalidOperationException("File logging requires a concrete minimum level.")
             };
-#pragma warning restore CS8524
             this._enabled = true;
             this._file = this.OpenFile(OperationalLogFileName, settings.MaxFileSizeMiB, settings.RetainedFileCount);
         }

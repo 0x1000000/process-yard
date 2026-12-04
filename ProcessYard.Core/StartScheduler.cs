@@ -102,8 +102,12 @@ internal sealed class StartScheduler(
             var preparation = groups.GetOrAdd(group.Id, static _ => new());
             var preparationToken = groupToken?.Invoke(group) ?? cancellationToken;
             return await preparation.ContinueAsync(
-                () => ObserveAsync(() => executor.PrepareGroupAsync(group, preparationToken),
-                    "Group preparation", group.Id, preparationToken),
+                () => ObserveAsync(
+                    () => executor.PrepareGroupAsync(group, preparationToken),
+                    "Group preparation",
+                    group.Id,
+                    preparationToken
+                ),
                 AdvanceAsync,
                 beginDispatch,
                 token
@@ -125,14 +129,16 @@ internal sealed class StartScheduler(
         }
 
         async Task<WorkResult> ObserveAsync(
-            Func<Task<WorkResult>> operation, string operationName, string subjectId, CancellationToken token)
+            Func<Task<WorkResult>> operation,
+            string operationName,
+            string subjectId,
+            CancellationToken token)
         {
             try
             {
                 return await operation();
             }
-            catch (Exception exception) when (exception is not OperationCanceledException ||
-                                              !token.IsCancellationRequested)
+            catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)
             {
                 logger?.LogError(
                     "{Operation} failed for {SubjectId} ({ErrorType}, {ErrorCode})",
@@ -164,7 +170,8 @@ internal sealed class StartScheduler(
         {
             bool start;
             Task<WorkResult>? result;
-            var continuation = new TaskCompletionSource<Task<StartObservation>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var continuation
+                = new TaskCompletionSource<Task<StartObservation>>(TaskCreationOptions.RunContinuationsAsynchronously);
             var dispatched = 0;
             lock (this._gate)
             {
@@ -174,12 +181,13 @@ internal sealed class StartScheduler(
                 if (result is null)
                 {
                     this._waiting.Enqueue(completed =>
-                    {
-                        if (Interlocked.Exchange(ref dispatched, 1) == 0)
                         {
-                            continuation.SetResult(advance(completed));
+                            if (Interlocked.Exchange(ref dispatched, 1) == 0)
+                            {
+                                continuation.SetResult(advance(completed));
+                            }
                         }
-                    });
+                    );
                 }
             }
 
@@ -194,12 +202,13 @@ internal sealed class StartScheduler(
             }
 
             using var cancellation = token.Register(() =>
-            {
-                if (Interlocked.Exchange(ref dispatched, 1) == 0)
                 {
-                    continuation.SetCanceled(token);
+                    if (Interlocked.Exchange(ref dispatched, 1) == 0)
+                    {
+                        continuation.SetCanceled(token);
+                    }
                 }
-            });
+            );
             var next = await continuation.Task;
             return await next;
         }

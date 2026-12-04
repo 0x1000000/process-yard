@@ -82,9 +82,12 @@ internal sealed class PreparationLocks
     }
 
     private IEnumerable<string> Blockers(Request request, int index)
-        => request.Keys.Where(key => this._held.Concat(this._queue.Take(index)).Any(other =>
-            StringComparer.OrdinalIgnoreCase.Equals(request.Scope, other.Scope) &&
-            other.Keys.Contains(key, StringComparer.OrdinalIgnoreCase)));
+        => request.Keys.Where(key
+            => this._held.Concat(this._queue.Take(index))
+                .Any(other => StringComparer.OrdinalIgnoreCase.Equals(request.Scope, other.Scope) &&
+                              other.Keys.Contains(key, StringComparer.OrdinalIgnoreCase)
+                )
+        );
 
     internal sealed class Request(PreparationLocks owner, string scope, string[] keys) : IDisposable
     {

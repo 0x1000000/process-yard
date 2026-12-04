@@ -209,19 +209,20 @@ public sealed class PowerShellLocatorTests
         var legacy = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         var locator = new PowerShellLocator(
             static () => ["alias"],
-            path => Task.FromResult<(Version?, string?)>(path == legacy
-                ? (new Version(5, 1), null)
-                : (null, "Windows error 5: Access is denied.")),
+            path => Task.FromResult<(Version?, string?)>(
+                path == legacy ? (new Version(5, 1), null) : (null, "Windows error 5: Access is denied.")
+            ),
             legacy
         );
         var runner = new WindowsProcessRunner(null, locator);
         var output = new List<(OutputStream Stream, string Text)>();
 
         var exitCode = await runner.PrepareAsync(
-            new Preparation("script", "Script", "exit 0"),
-            (stream, text) => output.Add((stream, text)),
-            CancellationToken.None
-        ).WaitAsync(TimeSpan.FromSeconds(10));
+                new Preparation("script", "Script", "exit 0"),
+                (stream, text) => output.Add((stream, text)),
+                CancellationToken.None
+            )
+            .WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.Equal(0, exitCode);
         Assert.DoesNotContain(output, static line => line.Stream == OutputStream.Manager);

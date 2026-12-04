@@ -36,7 +36,17 @@ internal static partial class ProcessLaunchToken
     internal static SafeAccessTokenHandle CreateStandard()
     {
         using var current = OpenCurrent(AssignPrimary | Duplicate | Query | AdjustDefault);
-        if (!CreateRestrictedToken(current, LuaToken, 0, 0, 0, 0, 0, 0, out var standard))
+        if (!CreateRestrictedToken(
+                current,
+                LuaToken,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                out var standard
+            ))
         {
             throw TokenFailure("create a standard token");
         }
@@ -90,11 +100,7 @@ internal static partial class ProcessLaunchToken
         MediumIntegrity.GetBinaryForm(buffer, sizeof(MandatoryLabel));
         fixed (byte* address = buffer)
         {
-            *(MandatoryLabel*)address = new()
-            {
-                Sid = (nint)(address + sizeof(MandatoryLabel)),
-                Attributes = IntegrityGroup
-            };
+            *(MandatoryLabel*)address = new() { Sid = (nint)(address + sizeof(MandatoryLabel)), Attributes = IntegrityGroup };
             if (!SetTokenInformation(token, IntegrityLevelInformation, address, buffer.Length))
             {
                 throw TokenFailure("set medium integrity on the standard token");
@@ -201,12 +207,7 @@ internal static partial class ProcessLaunchToken
 
     [LibraryImport(NativeLibraryNames.Advapi32, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool SaferCreateLevel(
-        uint scope,
-        uint levelId,
-        uint flags,
-        out nint level,
-        nint reserved);
+    private static partial bool SaferCreateLevel(uint scope, uint levelId, uint flags, out nint level, nint reserved);
 
     [LibraryImport(NativeLibraryNames.Advapi32, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -224,10 +225,17 @@ internal static partial class ProcessLaunchToken
     [LibraryImport(NativeLibraryNames.Advapi32, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static unsafe partial bool GetTokenInformation(
-        SafeAccessTokenHandle token, int informationClass, void* value, int length, out int requiredLength);
+        SafeAccessTokenHandle token,
+        int informationClass,
+        void* value,
+        int length,
+        out int requiredLength);
 
     [LibraryImport(NativeLibraryNames.Advapi32, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static unsafe partial bool SetTokenInformation(
-        SafeAccessTokenHandle token, int informationClass, void* value, int length);
+        SafeAccessTokenHandle token,
+        int informationClass,
+        void* value,
+        int length);
 }

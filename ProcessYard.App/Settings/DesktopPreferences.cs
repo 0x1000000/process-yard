@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 
 namespace ProcessYard.App.Settings;
@@ -14,7 +15,9 @@ internal sealed record DesktopPreferences(
     bool Maximized = false,
     string? MonitorId = null,
     int? MonitorOffsetX = null,
-    int? MonitorOffsetY = null)
+    int? MonitorOffsetY = null,
+    [property: JsonConverter(typeof(OverviewViewModes.JsonConverter))]
+    string OverviewViewMode = OverviewViewModes.Tiles)
 {
     internal const string FileName = "desktop.json";
     private const double MaxWindowDimension = 8192;

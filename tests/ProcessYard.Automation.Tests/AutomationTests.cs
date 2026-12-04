@@ -34,7 +34,10 @@ public sealed class AutomationTests
             socket.Stop();
 
             Environment.SetEnvironmentVariable(ExtraKestrelEndpointVariable, ExtraKestrelEndpoint);
-            await using var host = await AutomationHost.StartAsync(store, new(Binding: binding, Token: ManagerSettingsStore.GenerateToken()));
+            await using var host = await AutomationHost.StartAsync(
+                store,
+                new(Binding: binding, Token: ManagerSettingsStore.GenerateToken())
+            );
 
             var addresses = host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>();
             Assert.NotNull(addresses);
@@ -170,30 +173,47 @@ public sealed class AutomationTests
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
             client.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/event-stream");
 
-            await CallAsync("create_definition", """
+            await CallAsync(
+                "create_definition",
+                """
                 {"kind":"group","definition":{"id":"root","name":"Root","preparationSteps":[
                     {"id":"shared","name":"Shared","script":"exit 0","lockKeys":"shared, audit","runCondition":"Always","inheritElevation":true}]}}
-                """);
-            await CallAsync("create_definition", """
+                """
+            );
+            await CallAsync(
+                "create_definition",
+                """
                 {"kind":"application","definition":{"id":"app","name":"App","groupBehavior":{"groupId":"root"},
                     "preparationSteps":[{"id":"prepare","name":"Prepare","script":"exit 0","lockKeys":"prepare"}],
                     "launchStep":{"id":"launch","name":"Launch","executable":"fixture.exe","arguments":[],"inheritElevation":true},
                     "cleanupSteps":[{"id":"cleanup","name":"Cleanup","script":"exit 0","lockKeys":"cleanup","runCondition":"Always"}]}}
-                """);
+                """
+            );
             await CallAsync("update_definition", """{"kind":"group","id":"root","patch":{"name":"Updated root"}}""");
-            await CallAsync("update_definition", """
+            await CallAsync(
+                "update_definition",
+                """
                 {"kind":"application","id":"app","patch":{"cleanupSteps":[
                     {"id":"cleanup","name":"Cleanup","script":"exit 0","lockKeys":"cleanup, audit","runCondition":"Always","inheritElevation":true}]}}
-                """);
+                """
+            );
             await CallAsync("update_definition", """{"kind":"application","id":"app","patch":{"name":"Updated app"}}""");
-            await CallAsync("create_definition", """
+            await CallAsync(
+                "create_definition",
+                """
                 {"kind":"group","definition":{"id":"invalid","name":"Invalid","preparationSteps":[
                     {"id":"prep","name":"Prep","script":"exit 0","lockKeys":"9db"}]}}
-                """, "groups[invalid].preparationSteps[0].lockKeys: Use comma-separated identifiers such as database, _cache2.");
-            await CallAsync("update_definition", """
+                """,
+                "groups[invalid].preparationSteps[0].lockKeys: Use comma-separated identifiers such as database, _cache2."
+            );
+            await CallAsync(
+                "update_definition",
+                """
                 {"kind":"application","id":"app","patch":{"cleanupSteps":[
                     {"id":"cleanup","name":"Cleanup","script":"exit 0","lockKeys":"db,,cache"}]}}
-                """, "applications[app].cleanupSteps[0].lockKeys: Use comma-separated identifiers such as database, _cache2.");
+                """,
+                "applications[app].cleanupSteps[0].lockKeys: Use comma-separated identifiers such as database, _cache2."
+            );
             Assert.Single(store.Current.Groups);
             var group = (await CallAsync("get_definition", """{"kind":"group","id":"root"}""")).GetProperty("definition");
             var app = (await CallAsync("get_definition", """{"kind":"application","id":"app"}""")).GetProperty("definition");
@@ -212,28 +232,39 @@ public sealed class AutomationTests
             Assert.True(Assert.Single(saved.CleanupSteps).InheritElevation);
 
             await CallAsync("start_managed_app", """{"id":"app","wait":5}""");
-            var cleaning = await CallAsync("wait_for_managed_app_status",
-                """{"id":"app","statuses":["CleaningUp"],"afterTransition":0,"timeoutSeconds":5}""");
+            var cleaning = await CallAsync(
+                "wait_for_managed_app_status",
+                """{"id":"app","statuses":["CleaningUp"],"afterTransition":0,"timeoutSeconds":5}"""
+            );
             Assert.Equal("CleaningUp", cleaning.GetProperty("snapshot").GetProperty("state").GetString());
-            var finished = await CallAsync("wait_for_managed_app_status",
-                """{"id":"app","statuses":["Completed"],"afterTransition":0,"timeoutSeconds":5}""");
+            var finished = await CallAsync(
+                "wait_for_managed_app_status",
+                """{"id":"app","statuses":["Completed"],"afterTransition":0,"timeoutSeconds":5}"""
+            );
             Assert.Equal("Matched", finished.GetProperty("outcome").GetString());
             var status = await CallAsync("get_managed_app", """{"id":"app"}""");
-            var step = status.GetProperty("runtime").GetProperty("steps").EnumerateArray()
+            var step = status.GetProperty("runtime")
+                .GetProperty("steps")
+                .EnumerateArray()
                 .Single(static step => step.GetProperty("id").GetString() == "cleanup");
             Assert.True(step.GetProperty("isCleanup").GetBoolean());
             Assert.Equal("Completed", step.GetProperty("state").GetString());
             var output = await CallAsync("get_step_output", """{"id":"app","stepId":"cleanup"}""");
             Assert.Equal("cleanup", output.GetProperty("entries")[0].GetProperty("text").GetString());
-            var search = await CallAsync("search_output", """{"id":"app","stepId":"cleanup","pattern":"^cleanup","existsOnly":true}""");
+            var search = await CallAsync(
+                "search_output",
+                """{"id":"app","stepId":"cleanup","pattern":"^cleanup","existsOnly":true}"""
+            );
             Assert.True(search.GetProperty("found").GetBoolean());
-            Assert.True((await CallAsync("clear_step_output", """{"id":"app","stepId":"cleanup"}""")).GetProperty("cleared").GetBoolean());
+            Assert.True(
+                (await CallAsync("clear_step_output", """{"id":"app","stepId":"cleanup"}""")).GetProperty("cleared").GetBoolean()
+            );
 
             async Task<JsonElement> CallAsync(string name, string arguments, string? expectedError = null)
             {
                 var body = $$$"""
-                    {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"{{{name}}}","arguments":{{{arguments}}}}}
-                    """;
+                              {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"{{{name}}}","arguments":{{{arguments}}}}}
+                              """;
                 using var request = new StringContent(body, Encoding.UTF8, "application/json");
                 using var response = await client.PostAsync("/mcp", request);
                 response.EnsureSuccessStatusCode();

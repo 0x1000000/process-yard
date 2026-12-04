@@ -13,3 +13,6 @@ TestResults/
 /.ai/
 /AGENTS.[mM][dD]
 /cleanup.cmd
+
+# Root-level hidden directories
+/.*/

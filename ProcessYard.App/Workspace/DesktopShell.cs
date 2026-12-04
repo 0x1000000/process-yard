@@ -12,8 +12,8 @@ internal sealed partial class DesktopShell : UserControl
     {
         this.InitializeComponent();
         this.Footer.Content = footer;
-        DesktopApp.SetCommandHint(this.AppsButton, "Show the application catalog and runtime details.");
-        DesktopApp.SetCommandHint(this.SettingsButton, "Open Process Yard settings.");
+        DesktopApp.SetCommandHint(this.AppsButton, "Browse apps and groups, run them, or inspect output.");
+        DesktopApp.SetCommandHint(this.SettingsButton, "Manage catalog storage, local automation, and desktop preferences.");
     }
 
     internal Control? Page
@@ -58,7 +58,10 @@ internal sealed partial class DesktopShell : UserControl
         if (showCancel)
         {
             cancel = new Button { Content = "Cancel", Classes = { "command" } };
-            DesktopApp.SetCommandHint(cancel, "Dismiss this prompt and return to the current page (Esc).");
+            DesktopApp.SetCommandHint(
+                cancel,
+                "Close this prompt and return to the current page without applying the action (Esc)."
+            );
             cancel.Click += (_, _) => completion.TrySetResult(false);
             commands.Children.Add(cancel);
         }

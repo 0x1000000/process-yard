@@ -59,7 +59,10 @@ public sealed class DesktopLifecycleTests
             var session = ManagerSession.OpenAsync(directory.FullName, new WindowsProcessRunner(executable))
                 .GetAwaiter()
                 .GetResult();
-            owner = new ManagerOwner(session, new McpServer(session, static () => { }, Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance));
+            owner = new ManagerOwner(
+                session,
+                new McpServer(session, static () => { }, Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance)
+            );
             var launch = new Launch(
                 "launch",
                 "Launch",
@@ -155,8 +158,37 @@ public sealed class DesktopLifecycleTests
                             ],
                             TrayLabels(tray)
                         );
-                        Assert.True(TrayItem(tray.Menu!, "Desktop fixture", "Start").IsEnabled);
-                        Assert.False(TrayItem(tray.Menu!, "Desktop fixture", "Stop").IsEnabled);
+                        Assert.True(TrayItem(tray.Menu!, "Desktop fixture", "Start (1)").IsVisible);
+                        Assert.False(TrayItem(tray.Menu!, "Desktop fixture", "Stop (0)").IsVisible);
+                        foreach (var (label, color) in new[]
+                                 {
+                                     ("Start (1)", 0xff168052u), ("Restart (0)", 0xffb95800u), ("Stop (0)", 0xffb93450u)
+                                 })
+                        {
+                            var icon = Assert.IsAssignableFrom<Avalonia.Media.Imaging.Bitmap>(
+                                TrayItem(tray.Menu!, "Desktop fixture", label).Icon
+                            );
+                            using var pixels = new Avalonia.Media.Imaging.WriteableBitmap(
+                                icon.PixelSize,
+                                icon.Dpi,
+                                Avalonia.Platform.PixelFormat.Bgra8888,
+                                Avalonia.Platform.AlphaFormat.Premul
+                            );
+                            using var frame = pixels.Lock();
+                            icon.CopyPixels(frame);
+                            Assert.True(
+                                Enumerable.Range(0, frame.Size.Height)
+                                    .Any(y => Enumerable.Range(0, frame.Size.Width)
+                                        .Any(x => unchecked((uint)System.Runtime.InteropServices.Marshal.ReadInt32(
+                                                frame.Address,
+                                                y * frame.RowBytes + x * sizeof(int)
+                                            )) == color
+                                        )
+                                    ),
+                                $"Expected a {color:x8} pixel in {label}."
+                            );
+                        }
+
                         await VerifyManagerSettingsAsync(window, session.Settings, settings, deadline.Token);
                         ClickTray(tray, "Settings");
 
@@ -192,7 +224,7 @@ public sealed class DesktopLifecycleTests
                         await VerifyCatalogEditingAsync(window, lifetime, session, directory.FullName, deadline.Token);
                         await VerifyGroupEnvironmentEditingAsync(window, directory.FullName, deadline.Token);
                         var beforeStart = session.Runtime.Get("fixture")!.TransitionSequence;
-                        Click(window, "Start");
+                        Click(window, "Start (1)");
 
                         var result = await session.Runtime.WaitForStatusAsync(
                             "fixture",
@@ -235,14 +267,14 @@ public sealed class DesktopLifecycleTests
                         }
 
                         await WaitUntilAsync(
-                            () => tabs.SelectedIndex == 1 &&
-                                  RealizesLogLine("original last") && AtTail(),
+                            () => tabs.SelectedIndex == 1 && RealizesLogLine("original last") && AtTail(),
                             deadline.Token
                         );
                         Assert.False(RealizesLogLine("original first"));
                         scroll.Offset = default;
                         await WaitUntilAsync(
-                            () => RealizesLogLine("original first") && output.GetVisualDescendants().OfType<Button>()
+                            () => RealizesLogLine("original first") && output.GetVisualDescendants()
+                                .OfType<Button>()
                                 .Any(static button => Equals(button.Content, "Resume follow")),
                             deadline.Token
                         );
@@ -265,8 +297,14 @@ public sealed class DesktopLifecycleTests
                         var rotatedLog = Path.Combine(directory.FullName, "rotated.log");
                         await File.WriteAllLinesAsync(rotatedLog, LogLines("rotated"), deadline.Token);
                         await WaitUntilAsync(
-                            () => output.GetVisualDescendants().OfType<SelectableTextBlock>()
-                                .Any(note => string.Equals(note.Text, $"watching · {rotatedLog}", StringComparison.OrdinalIgnoreCase)),
+                            () => output.GetVisualDescendants()
+                                .OfType<SelectableTextBlock>()
+                                .Any(note => string.Equals(
+                                        note.Text,
+                                        $"watching · {rotatedLog}",
+                                        StringComparison.OrdinalIgnoreCase
+                                    )
+                                ),
                             deadline.Token
                         );
                         await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
@@ -275,10 +313,14 @@ public sealed class DesktopLifecycleTests
                         await WaitUntilAsync(() => AtTail() && RealizesLogLine("rotated last"), deadline.Token);
                         Assert.False(RealizesLogLine("rotated first"));
 
-                        Assert.DoesNotContain(output.GetVisualDescendants().OfType<ToggleButton>(),
-                            static button => Equals(button.Content, "Select across lines"));
-                        var selection = Assert.Single(RealizedOutput(),
-                            static block => block.Text?.Split(Environment.NewLine).Contains("rotated last") == true);
+                        Assert.DoesNotContain(
+                            output.GetVisualDescendants().OfType<ToggleButton>(),
+                            static button => Equals(button.Content, "Select across lines")
+                        );
+                        var selection = Assert.Single(
+                            RealizedOutput(),
+                            static block => block.Text?.Split(Environment.NewLine).Contains("rotated last") == true
+                        );
                         selection.SelectAll();
                         Assert.Equal(selection.Text, selection.SelectedText);
                         Assert.True(FindButton(output, "Copy selected").IsEnabled);
@@ -333,9 +375,9 @@ public sealed class DesktopLifecycleTests
                         Assert.True(File.Exists(Path.Combine(directory.FullName, "desktop.json")));
 
                         var previous = session.Runtime.Get("fixture")!.TransitionSequence;
-                        await WaitUntilAsync(() => TrayItem(tray.Menu!, "Desktop fixture", "Stop").IsEnabled, deadline.Token);
-                        Assert.False(TrayItem(tray.Menu, "Desktop fixture", "Start").IsEnabled);
-                        ClickTray(tray, "Desktop fixture", "Stop");
+                        await WaitUntilAsync(() => TrayItem(tray.Menu!, "Desktop fixture", "Stop (1)").IsVisible, deadline.Token);
+                        Assert.False(TrayItem(tray.Menu, "Desktop fixture", "Start (0)").IsVisible);
+                        ClickTray(tray, "Desktop fixture", "Stop (1)");
                         var stopped = await session.Runtime.WaitForStatusAsync(
                             "fixture",
                             [ProcessState.Stopped],
@@ -354,19 +396,16 @@ public sealed class DesktopLifecycleTests
                         tabs.SelectedIndex = 0;
                         const string managerMessage
                             = "[Manager] Graceful console shutdown failed; terminating the owned process tree.";
-                        await WaitUntilAsync(
-                            () => ManagerRuns().Any(line => line.Text == managerMessage),
-                            deadline.Token
-                        );
-                        var managerLine = Assert.Single(
-                            ManagerRuns(),
-                            line => line.Text == managerMessage
-                        );
+                        await WaitUntilAsync(() => ManagerRuns().Any(line => line.Text == managerMessage), deadline.Token);
+                        var managerLine = Assert.Single(ManagerRuns(), line => line.Text == managerMessage);
                         Assert.Equal(FontWeight.Bold, managerLine.FontWeight);
                         previous = session.Runtime.Get("fixture")!.TransitionSequence;
-                        await WaitUntilAsync(() => TrayItem(tray.Menu!, "Desktop fixture", "Start").IsEnabled, deadline.Token);
-                        Assert.False(TrayItem(tray.Menu, "Desktop fixture", "Stop").IsEnabled);
-                        ClickTray(tray, "Desktop fixture", "Start");
+                        await WaitUntilAsync(
+                            () => TrayItem(tray.Menu!, "Desktop fixture", "Start (1)").IsVisible,
+                            deadline.Token
+                        );
+                        Assert.False(TrayItem(tray.Menu, "Desktop fixture", "Stop (0)").IsVisible);
+                        ClickTray(tray, "Desktop fixture", "Start (1)");
                         var restarted = await session.Runtime.WaitForStatusAsync(
                             "fixture",
                             [ProcessState.Running],
@@ -376,8 +415,8 @@ public sealed class DesktopLifecycleTests
                         );
                         Assert.Equal(WaitOutcome.Matched, restarted?.Outcome);
                         await WaitUntilAsync(
-                            () => consoleSource.SelectedItem?.ToString() == "Main run · Next launch" &&
-                                  RealizedOutput().Any(static text => text.Text?.StartsWith("[Stdout] ready:", StringComparison.Ordinal) == true),
+                            () => consoleSource.SelectedItem?.ToString() == "Main run · Next launch" && RealizedOutput()
+                                .Any(static text => text.Text?.StartsWith("[Stdout] ready:", StringComparison.Ordinal) == true),
                             deadline.Token
                         );
                         fixture = ReadFixture("next-launch");
@@ -399,7 +438,8 @@ public sealed class DesktopLifecycleTests
                                          Math.Abs(scroll.Offset.Y - (scroll.Extent.Height - scroll.Viewport.Height)) < 1;
 
                         IEnumerable<Avalonia.Controls.Documents.Run> ManagerRuns()
-                            => RealizedOutput().SelectMany(static text => text.Inlines?.OfType<Avalonia.Controls.Documents.Run>() ?? []);
+                            => RealizedOutput()
+                                .SelectMany(static text => text.Inlines?.OfType<Avalonia.Controls.Documents.Run>() ?? []);
                     }
                     catch (Exception exception)
                     {
@@ -462,8 +502,8 @@ public sealed class DesktopLifecycleTests
             token
         );
         await WaitUntilAsync(() => tray.Menu!.Items.OfType<NativeMenuItem>().Any(item => item.Header == "Scratch group"), token);
-        Assert.True(TrayItem(tray.Menu!, "Scratch group", "Nested group", "Start included").IsEnabled);
-        Assert.True(TrayItem(tray.Menu!, "Scratch group", "Nested group", "Scratch script", "Start").IsEnabled);
+        Assert.True(TrayItem(tray.Menu!, "Scratch group", "Nested group", "Start (1)").IsVisible);
+        Assert.True(TrayItem(tray.Menu!, "Scratch group", "Nested group", "Scratch script", "Start (1)").IsVisible);
         await session.Catalog.CommitAsync(catalog => CatalogEdits.SaveEntry(catalog, scratch, scratch.Id), token);
         await WaitUntilAsync(() => VisibleButton("Expand Scratch group") is not null, token);
         var groupChoice = Assert.Single(
@@ -496,13 +536,16 @@ public sealed class DesktopLifecycleTests
 
         var startTask = session.Runtime.StartAsync(scratch.Id);
         var followedSilentStep = false;
-        await WaitUntilAsync(() =>
-        {
-            var silentStep = session.Runtime.Describe(scratch.Id)!.Steps!.Single(static step => step.Id == "silent");
-            followedSilentStep = silentStep is { StartedAt: not null, FinishedAt: null } &&
-                                 CurrentSources()?.SelectedItem?.ToString() == "Prep 2 · Silent failure";
-            return followedSilentStep || startTask.IsCompleted;
-        }, token);
+        await WaitUntilAsync(
+            () =>
+            {
+                var silentStep = session.Runtime.Describe(scratch.Id)!.Steps!.Single(static step => step.Id == "silent");
+                followedSilentStep = silentStep is { StartedAt: not null, FinishedAt: null } &&
+                                     CurrentSources()?.SelectedItem?.ToString() == "Prep 2 · Silent failure";
+                return followedSilentStep || startTask.IsCompleted;
+            },
+            token
+        );
         var start = await startTask.WaitAsync(token);
         Assert.False(start.Succeeded);
         Assert.True(followedSilentStep, "Expected the console to follow the silent step before it finished.");
@@ -521,8 +564,12 @@ public sealed class DesktopLifecycleTests
         sources.SelectedIndex = 2;
         Assert.Equal("Main run · Next launch", sources.SelectedItem?.ToString());
 
-        ComboBox? CurrentSources() => window.GetVisualDescendants().OfType<RuntimeOutputPanel>().SingleOrDefault()?
-            .GetVisualDescendants().OfType<ComboBox>().SingleOrDefault();
+        ComboBox? CurrentSources() => window.GetVisualDescendants()
+            .OfType<RuntimeOutputPanel>()
+            .SingleOrDefault()
+            ?.GetVisualDescendants()
+            .OfType<ComboBox>()
+            .SingleOrDefault();
 
         await session.Catalog.CommitAsync(
             catalog => CatalogEdits.SaveEntry(
@@ -567,6 +614,7 @@ public sealed class DesktopLifecycleTests
         Button? DetailActions() => window.GetVisualDescendants()
             .OfType<Button>()
             .SingleOrDefault(static button => button.IsEffectivelyVisible && !button.Classes.Contains("tree-action") &&
+                                              !button.Classes.Contains("compact-menu") &&
                                               Avalonia.Automation.AutomationProperties.GetName(button) ==
                                               "More actions for Scratch script"
             );
@@ -637,7 +685,10 @@ public sealed class DesktopLifecycleTests
         const string updatedBinding = "http://127.0.0.1:5190";
         port.Text = "5190";
         Click(settings, "Save");
-        await WaitUntilAsync(() => HasStatus("Settings saved. Restart ProcessYard to apply settings outside the MCP connection."), token);
+        await WaitUntilAsync(
+            () => HasStatus("Settings saved. Restart ProcessYard to apply settings outside the MCP connection."),
+            token
+        );
         Assert.False(bearer.RevealPassword);
         Assert.Equal(updatedBinding, (await ManagerSettingsStore.OpenAsync(settingsPath)).Binding);
         Assert.Equal(ManagerSettings.DefaultBinding, initial.Binding);
@@ -668,7 +719,8 @@ public sealed class DesktopLifecycleTests
         await WaitUntilAsync(() => editor.GetVisualDescendants().OfType<TextBox>().Any(), token);
         var back = FindButton(editor, "Back");
         Assert.Null(Assert.IsType<ContentControl>(back.Content).Content);
-        const string backHint = "Return to the previous page (Esc). You will be asked before discarding unsaved changes.";
+        const string backHint
+            = "Return to the previous page from Edit application (Esc). If you have unsaved edits, you'll be asked before they're discarded.";
         Assert.Equal(backHint, ToolTip.GetTip(back));
         Assert.Equal(backHint, Avalonia.Automation.AutomationProperties.GetHelpText(back));
         var name = Assert.Single(
@@ -761,7 +813,8 @@ public sealed class DesktopLifecycleTests
                 () => !dialog.IsAttachedToVisualTree() && !ReferenceEquals(previous, session.Catalog.Current) && window
                     .GetVisualDescendants()
                     .OfType<Button>()
-                    .Any(button => Avalonia.Automation.AutomationProperties.GetName(button) == (enabled ? "Start" : "Run")),
+                    .Any(button => Avalonia.Automation.AutomationProperties.GetName(button) == (enabled ? "Start (1)" : "Run (1)")
+                    ),
                 token
             );
         }
@@ -817,8 +870,12 @@ public sealed class DesktopLifecycleTests
 
         async Task CheckInvalidAsync(PlacementDefinitionPage editor)
         {
-            await WaitUntilAsync(() => editor.GetVisualDescendants().OfType<TextBlock>()
-                .Any(static text => text.IsVisible && text.Text == EnvironmentFields.InvalidOverride), token);
+            await WaitUntilAsync(
+                () => editor.GetVisualDescendants()
+                    .OfType<TextBlock>()
+                    .Any(static text => text.IsVisible && text.Text == EnvironmentFields.InvalidOverride),
+                token
+            );
             Click(editor, "Save");
             Assert.Empty(store.Current.Groups);
         }

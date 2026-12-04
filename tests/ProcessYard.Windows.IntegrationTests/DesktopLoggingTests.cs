@@ -133,21 +133,34 @@ public sealed class DesktopLoggingTests
             const int exitCode = 7;
             var executable = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Console", "ProcessYard.TestConsole.exe");
             var launch = new Launch("launch", "Launch", executable, ["echo", "7"]);
-            var app = new Entry("app", "Application", null, null, [], LaunchStep: launch);
+            var app = new Entry(
+                "app",
+                "Application",
+                null,
+                null,
+                [],
+                LaunchStep: launch
+            );
             var missing = app with
             {
-                Id = "missing",
-                LaunchStep = launch with { Executable = Path.Combine(profile.FullName, "missing.exe") }
+                Id = "missing", LaunchStep = launch with { Executable = Path.Combine(profile.FullName, "missing.exe") }
             };
             await store.CommitAsync(_ => new([], [app, missing]));
-            await using var runtime = new RuntimeManager(store, new WindowsProcessRunner(), new(),
-                logging.Factory.CreateLogger<RuntimeManager>());
+            await using var runtime = new RuntimeManager(
+                store,
+                new WindowsProcessRunner(),
+                new(),
+                logging.Factory.CreateLogger<RuntimeManager>()
+            );
             var timeout = TimeSpan.FromSeconds(15);
 
             await runtime.StartAsync(app.Id).WaitAsync(timeout);
             await runtime.WaitForStatusAsync(app.Id, [ProcessState.Failed], 0, timeout, CancellationToken.None);
             Assert.Equal(exitCode, runtime.Get(app.Id)?.ExitCode);
-            var output = Assert.Single(runtime.ReadOutput(app.Id, launch.Id)!.Entries, static line => line.Stream == OutputStream.Stderr);
+            var output = Assert.Single(
+                runtime.ReadOutput(app.Id, launch.Id)!.Entries,
+                static line => line.Stream == OutputStream.Stderr
+            );
             Assert.Equal(OutputStream.Stderr, output.Stream);
             Assert.Equal("final stderr", output.Text);
 

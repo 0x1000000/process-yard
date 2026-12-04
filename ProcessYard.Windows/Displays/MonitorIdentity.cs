@@ -18,7 +18,7 @@ public static partial class MonitorIdentity
         }
 
         var adapter = new string(info.DeviceName);
-        for (uint index = 0; ; index++)
+        for (uint index = 0;; index++)
         {
             var device = new DisplayDevice { Size = (uint)sizeof(DisplayDevice) };
             if (EnumDisplayDevices(adapter, index, ref device, GetDeviceInterfaceName) == 0)

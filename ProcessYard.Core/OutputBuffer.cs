@@ -61,9 +61,9 @@ internal sealed class OutputBuffer(string targetId, string stepId, int lineLimit
                 return tail.Page;
             }
 
-            var entries = limit is not { } count ? this._lines.AsEnumerable() : after is { } cursor
-                ? this._lines.Where(line => line.Sequence > cursor).Take(count)
-                : this._lines.Skip(Math.Max(0, this._lines.Count - count));
+            var entries = limit is not { } count ? this._lines.AsEnumerable() :
+                after is { } cursor ? this._lines.Where(line => line.Sequence > cursor).Take(count) :
+                this._lines.Skip(Math.Max(0, this._lines.Count - count));
             var page = new OutputPage(
                 entries.ToImmutableArray(),
                 this._lines.FirstOrDefault()?.Sequence,

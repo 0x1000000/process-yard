@@ -72,10 +72,7 @@ public sealed class PlaygroundTests
         await playground.CallAsync("stop_managed_app", """{"id":"backend"}""");
         var log = await playground.CallAsync("get_log_output", """{"id":"backend"}""");
         Assert.Equal("synthetic request 2", log["lines"]![0]!.GetValue<string>());
-        var filteredLog = await playground.CallAsync(
-            "get_log_output",
-            """{"id":"backend","lineRegex":"[eq]+","maxLines":1}"""
-        );
+        var filteredLog = await playground.CallAsync("get_log_output", """{"id":"backend","lineRegex":"[eq]+","maxLines":1}""");
         Assert.Equal("synthetic request 2", Assert.Single(filteredLog["lines"]!.AsArray())!.GetValue<string>());
         var logSearch = await playground.CallAsync(
             "search_output",

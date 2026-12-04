@@ -1,3 +1,4 @@
+using ProcessYard.App.Actions;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -8,6 +9,7 @@ using Avalonia.Styling;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
 using Microsoft.Extensions.Logging;
+using ProcessYard.App.Actions.Enums;
 using ProcessYard.App.Hosting;
 using ProcessYard.App.Settings;
 using ProcessYard.App.Workspace.Status;
@@ -31,23 +33,27 @@ internal sealed partial class DesktopApp(
 ) : Application
 {
     private const int CommandAvailabilityRefreshIntervalMilliseconds = 250;
+    private const string TrayHint = "ProcessYard. Right-click for app controls and settings.";
 
     public static ThemeVariant WarmLight { get; } = new(DesktopThemeNames.WarmLight, ThemeVariant.Light);
 
     static DesktopApp()
     {
         Control.RequestBringIntoViewEvent.AddClassHandler<ComboBox>(static (combo, args) =>
-        {
-            // Popup items can scroll their own list without moving the surrounding form.
-            if (combo.IsDropDownOpen)
             {
-                args.Handled = true;
+                // Popup items can scroll their own list without moving the surrounding form.
+                if (combo.IsDropDownOpen)
+                {
+                    args.Handled = true;
+                }
             }
-        });
+        );
     }
 
     private static readonly string[] ThemeChoices =
         [DesktopThemeNames.System, DesktopThemeNames.Light, DesktopThemeNames.WarmLight, DesktopThemeNames.Dark];
+
+    private static readonly string[] OverviewViewChoices = [OverviewViewModes.Tiles, OverviewViewModes.Grid];
 
     private readonly string _preferencesPath = Path.Combine(Path.GetDirectoryName(settingsPath)!, DesktopPreferences.FileName);
 
@@ -55,6 +61,7 @@ internal sealed partial class DesktopApp(
     private Action? _requestShutdown;
     private DesktopShell? _shell;
     private Control? _dashboard;
+    private Action<string>? _applyOverviewViewMode;
     private bool _confirmingDeparture;
 
     internal void RequestShutdown() => this._requestShutdown?.Invoke();
@@ -93,9 +100,11 @@ internal sealed partial class DesktopApp(
                 : null;
             var savedMonitor = this._preferences.MonitorId is { Length: > 0 } savedMonitorId
                 ? window.Screens.All.FirstOrDefault(screen => string.Equals(
-                    savedMonitorId,
-                    MonitorIdentity.GetDevicePath(screen.TryGetPlatformHandle()?.Handle ?? 0),
-                    StringComparison.OrdinalIgnoreCase))
+                        savedMonitorId,
+                        MonitorIdentity.GetDevicePath(screen.TryGetPlatformHandle()?.Handle ?? 0),
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
                 : null;
             var savedScreen = savedPosition is { } position
                 ? window.Screens.All.FirstOrDefault(screen => screen.WorkingArea.Contains(position))
@@ -116,15 +125,23 @@ internal sealed partial class DesktopApp(
                 );
                 var rightmost = Math.Max(workArea.X, workArea.Right - sizeWithFrame.Width);
                 var bottommost = Math.Max(workArea.Y, workArea.Bottom - sizeWithFrame.Height);
-                window.Position = savedMonitor is not null &&
-                    this._preferences.MonitorOffsetX is { } offsetX &&
-                    this._preferences.MonitorOffsetY is { } offsetY
-                    ? new PixelPoint(
-                        (int)Math.Clamp((long)workArea.X + offsetX, workArea.X, rightmost),
-                        (int)Math.Clamp((long)workArea.Y + offsetY, workArea.Y, bottommost))
-                    : Equals(savedScreen, screen) && savedPosition is { } saved
-                    ? new PixelPoint(Math.Clamp(saved.X, workArea.X, rightmost), Math.Clamp(saved.Y, workArea.Y, bottommost))
-                    : new PixelPoint(workArea.X + (rightmost - workArea.X) / 2, workArea.Y + (bottommost - workArea.Y) / 2);
+                window.Position
+                    = savedMonitor is not null && this._preferences.MonitorOffsetX is { } offsetX &&
+                      this._preferences.MonitorOffsetY is { } offsetY
+                        ?
+                        new PixelPoint(
+                            (int)Math.Clamp((long)workArea.X + offsetX, workArea.X, rightmost),
+                            (int)Math.Clamp((long)workArea.Y + offsetY, workArea.Y, bottommost)
+                        )
+                        : Equals(savedScreen, screen) && savedPosition is { } saved
+                            ? new PixelPoint(
+                                Math.Clamp(saved.X, workArea.X, rightmost),
+                                Math.Clamp(saved.Y, workArea.Y, bottommost)
+                            )
+                            : new PixelPoint(
+                                workArea.X + (rightmost - workArea.X) / 2,
+                                workArea.Y + (bottommost - workArea.Y) / 2
+                            );
             }
 
             _ = new PointerHints(window);
@@ -161,17 +178,19 @@ internal sealed partial class DesktopApp(
 
             var appearance = new NativeMenuItem("Appearance") { Menu = new NativeMenu() };
             ComboBox? themeField = null;
+            ComboBox? overviewViewField = null;
             var themeItems = new Dictionary<string, NativeMenuItem>(StringComparer.Ordinal);
             foreach (var theme in ThemeChoices)
             {
                 var choice = new NativeMenuItem(theme) { ToggleType = MenuItemToggleType.Radio };
-                choice.Click += (_, _) => SetTheme(theme);
+                choice.Click += (_, _) => ExecuteAppearanceAction(AppearanceActionId.SetTheme, theme);
                 appearance.Menu.Items.Add(choice);
                 themeItems.Add(theme, choice);
             }
 
-            statusBar.WireThemeButtons(SetTheme);
+            statusBar.WireAppearanceButtons(ExecuteAppearanceAction);
             SynchronizeTheme();
+            statusBar.SelectViewMode(this._preferences.OverviewViewMode);
 
             menu.Items.Add(new NativeMenuItemSeparator());
             menu.Items.Add(appearance);
@@ -180,14 +199,15 @@ internal sealed partial class DesktopApp(
                 ToggleType = MenuItemToggleType.CheckBox, IsChecked = this._preferences.Notifications
             };
             CheckBox? notificationsField = null;
-            notificationOption.Click += (_, _) => SetNotifications(!this._preferences.Notifications);
+            notificationOption.Click += async (_, _)
+                => await ExecuteWorkspaceActionAsync(WorkspaceActionId.ToggleLifecycleNotifications);
             menu.Items.Add(notificationOption);
 
             var settings = new NativeMenuItem("Settings");
             settings.Click += async (_, _) =>
             {
                 ShowWindow();
-                await OpenSettingsAsync();
+                await ExecuteWorkspaceActionAsync(WorkspaceActionId.OpenSettings);
             };
             menu.Items.Add(new NativeMenuItemSeparator());
             menu.Items.Add(settings);
@@ -199,9 +219,9 @@ internal sealed partial class DesktopApp(
                 PopulateTrayCatalog(menu, owner, desktop);
             }
 
-            tray = new TrayIcon { Icon = icon, ToolTipText = "ProcessYard", Menu = menu, IsVisible = true };
-            open.Click += (_, _) => ShowWindow();
-            tray.Clicked += (_, _) => ShowWindow();
+            tray = new TrayIcon { Icon = icon, ToolTipText = TrayHint, Menu = menu, IsVisible = true };
+            open.Click += async (_, _) => await ExecuteWorkspaceActionAsync(WorkspaceActionId.ShowWindow);
+            tray.Clicked += async (_, _) => await ExecuteWorkspaceActionAsync(WorkspaceActionId.ShowWindow);
             var notifications = new LifecycleNotifications(
                 shell,
                 owner?.Applications,
@@ -209,7 +229,7 @@ internal sealed partial class DesktopApp(
             );
             this._requestShutdown = async () =>
             {
-                if (exiting || !await this.CanLeavePageAsync(window, ShowWindow))
+                if (exiting || !await this.CanLeavePageAsync(ShowWindow))
                 {
                     return;
                 }
@@ -229,19 +249,19 @@ internal sealed partial class DesktopApp(
                     desktop.Shutdown();
                 }
             };
-            exit.Click += (_, _) => this.RequestShutdown();
+            exit.Click += async (_, _) => await ExecuteWorkspaceActionAsync(WorkspaceActionId.Exit);
             desktop.Exit += (_, _) =>
             {
                 notifications.Dispose();
                 tray.Dispose();
             };
             TrayIcon.SetIcons(this, new TrayIcons { tray });
-            shell.AppsButton.Click += async (_, _) => await OpenAppsAsync();
-            shell.SettingsButton.Click += async (_, _) => await OpenSettingsAsync();
+            shell.AppsButton.Click += async (_, _) => await ExecuteWorkspaceActionAsync(WorkspaceActionId.OpenApplications);
+            shell.SettingsButton.Click += async (_, _) => await ExecuteWorkspaceActionAsync(WorkspaceActionId.OpenSettings);
 
             async Task OpenAppsAsync()
             {
-                if (shell.Page is WorkspacePage && await this.CanLeavePageAsync(window))
+                if (shell.Page is WorkspacePage && await this.CanLeavePageAsync())
                 {
                     this.ShowDashboard();
                 }
@@ -249,18 +269,18 @@ internal sealed partial class DesktopApp(
 
             async Task OpenUtilityAsync<TPage>(Func<TPage> create) where TPage : WorkspacePage
             {
-                if (shell.Page is TPage || !await this.CanLeavePageAsync(window))
+                if (shell.Page is TPage || !await this.CanLeavePageAsync())
                 {
                     return;
                 }
 
                 var fromSettings = shell.Page is SettingsPage;
-                this.ShowPage(window, create(), settings: fromSettings, returnTo: fromSettings ? OpenSettingsAsync : null);
+                this.ShowPage(create(), settings: fromSettings, returnTo: fromSettings ? OpenSettingsAsync : null);
             }
 
             async Task OpenSettingsAsync()
             {
-                if (shell.Page is SettingsPage || !await this.CanLeavePageAsync(window))
+                if (shell.Page is SettingsPage || !await this.CanLeavePageAsync())
                 {
                     return;
                 }
@@ -294,7 +314,19 @@ internal sealed partial class DesktopApp(
                 {
                     if (selection.SelectedItem is string theme)
                     {
-                        SetTheme(theme);
+                        ExecuteAppearanceAction(AppearanceActionId.SetTheme, theme);
+                    }
+                };
+                var overviewView = new ComboBox
+                {
+                    ItemsSource = OverviewViewChoices, SelectedItem = this._preferences.OverviewViewMode
+                };
+                overviewViewField = overviewView;
+                overviewView.SelectionChanged += (_, _) =>
+                {
+                    if (overviewView.SelectedItem is string mode)
+                    {
+                        ExecuteAppearanceAction(AppearanceActionId.SetOverviewViewMode, mode);
                     }
                 };
                 var appearanceFields = new StackPanel
@@ -304,14 +336,26 @@ internal sealed partial class DesktopApp(
                     {
                         new TextBlock { Text = "Appearance", Classes = { "section-title" } },
                         new FieldLabel(selection, "Theme", "Choose the color theme used by ProcessYard."),
-                        selection
+                        selection,
+                        new FieldLabel(
+                            overviewView,
+                            "View",
+                            "Choose how applications and groups appear in the overview."
+                        ),
+                        overviewView
                     }
                 };
                 notificationsField = new CheckBox
                 {
                     Content = "Show lifecycle notifications", IsChecked = this._preferences.Notifications
                 };
-                notificationsField.IsCheckedChanged += (_, _) => SetNotifications(notificationsField.IsChecked == true);
+                notificationsField.IsCheckedChanged += async (_, _) =>
+                {
+                    if ((notificationsField.IsChecked == true) != this._preferences.Notifications)
+                    {
+                        await ExecuteWorkspaceActionAsync(WorkspaceActionId.ToggleLifecycleNotifications);
+                    }
+                };
                 appearanceFields.Children.Add(
                     FieldLabel.WithHelp(notificationsField, "Show desktop notifications for application lifecycle events.")
                 );
@@ -321,7 +365,7 @@ internal sealed partial class DesktopApp(
                         Command(
                             "MCP interactions",
                             () => OpenUtilityAsync<McpInteractionPage>(() => new McpInteractionPage(interactions)),
-                            hint: () => "Open the recorded MCP interactions."
+                            hint: () => "Open the MCP interaction log to inspect calls, results, errors, and durations."
                         )
                     );
                 }
@@ -336,13 +380,12 @@ internal sealed partial class DesktopApp(
                                     logging?.Factory.CreateLogger<SignInStartupPage>()
                                 )
                             ),
-                            hint: () => "Review or change whether Process Yard starts when you sign in to Windows."
+                            hint: () => "Manage automatic startup and administrator privileges at Windows sign-in."
                         )
                     );
                 }
 
                 this.ShowPage(
-                    window,
                     new SettingsPage(
                         appearanceFields,
                         current,
@@ -378,6 +421,51 @@ internal sealed partial class DesktopApp(
                 SaveWindowPreferences();
             }
 
+            async Task ExecuteWorkspaceActionAsync(WorkspaceActionId action)
+            {
+                if (!Enum.IsDefined(action))
+                {
+                    throw new ArgumentOutOfRangeException(nameof(action));
+                }
+
+                Func<Task> execute = action switch
+                {
+                    WorkspaceActionId.ShowWindow => () =>
+                    {
+                        ShowWindow();
+                        return Task.CompletedTask;
+                    },
+                    WorkspaceActionId.OpenApplications => OpenAppsAsync,
+                    WorkspaceActionId.OpenSettings => OpenSettingsAsync,
+                    WorkspaceActionId.ToggleLifecycleNotifications => () =>
+                    {
+                        SetNotifications(!this._preferences.Notifications);
+                        return Task.CompletedTask;
+                    },
+                    WorkspaceActionId.Exit => () =>
+                    {
+                        this.RequestShutdown();
+                        return Task.CompletedTask;
+                    }
+                };
+                await execute();
+            }
+
+            void ExecuteAppearanceAction(AppearanceActionId action, string value)
+            {
+                if (!Enum.IsDefined(action))
+                {
+                    throw new ArgumentOutOfRangeException(nameof(action));
+                }
+
+                Action<string> apply = action switch
+                {
+                    AppearanceActionId.SetTheme => SetTheme,
+                    AppearanceActionId.SetOverviewViewMode => SetOverviewViewMode
+                };
+                apply(value);
+            }
+
             void SetTheme(string theme)
             {
                 if (this._preferences.Theme == theme)
@@ -403,6 +491,24 @@ internal sealed partial class DesktopApp(
                 {
                     item.IsChecked = name == this._preferences.Theme;
                 }
+            }
+
+            void SetOverviewViewMode(string mode)
+            {
+                if (this._preferences.OverviewViewMode == mode)
+                {
+                    return;
+                }
+
+                this._preferences = this._preferences with { OverviewViewMode = mode };
+                statusBar.SelectViewMode(mode);
+                if (overviewViewField is not null)
+                {
+                    overviewViewField.SelectedItem = mode;
+                }
+
+                this._applyOverviewViewMode?.Invoke(mode);
+                SaveWindowPreferences();
             }
 
             void SaveWindowPreferences()
@@ -435,7 +541,7 @@ internal sealed partial class DesktopApp(
                     this._preferences.Save(this._preferencesPath);
                     if (tray is not null)
                     {
-                        tray.ToolTipText = "ProcessYard";
+                        tray.ToolTipText = TrayHint;
                     }
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -494,14 +600,14 @@ internal sealed partial class DesktopApp(
         this._shell.SelectSettings(false);
     }
 
-    private void ShowPage(Window window, WorkspacePage page, bool settings = false, Func<Task>? returnTo = null)
+    private void ShowPage(WorkspacePage page, bool settings = false, Func<Task>? returnTo = null)
     {
         var shell = this._shell!;
         shell.Page = page;
         shell.SelectSettings(settings);
         page.Completed += async saved =>
         {
-            if (ReferenceEquals(shell.Page, page) && (saved || await this.CanLeavePageAsync(window)))
+            if (ReferenceEquals(shell.Page, page) && (saved || await this.CanLeavePageAsync()))
             {
                 if (returnTo is null)
                 {
@@ -515,7 +621,7 @@ internal sealed partial class DesktopApp(
         };
     }
 
-    private async Task<bool> CanLeavePageAsync(Window window, Action? activate = null)
+    private async Task<bool> CanLeavePageAsync(Action? activate = null)
     {
         if (this._shell?.HasPrompt == true)
         {

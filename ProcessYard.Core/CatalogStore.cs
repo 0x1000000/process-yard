@@ -144,7 +144,14 @@ public sealed class CatalogStore
         => this.CommitScopedAsync(ownerId, edit, cancellationToken, expectedSource);
 
     internal bool CanReorderGroupFile(string sourceId, string? destinationId, CatalogDropPosition position)
-        => TryGetGroupFileMove(Volatile.Read(ref this._snapshot).Sources, sourceId, destinationId, position, out _, out _);
+        => TryGetGroupFileMove(
+            Volatile.Read(ref this._snapshot).Sources,
+            sourceId,
+            destinationId,
+            position,
+            out _,
+            out _
+        );
 
     internal async Task ReorderGroupFileAsync(
         string sourceId,
@@ -155,15 +162,21 @@ public sealed class CatalogStore
         await this._writer.WaitAsync(cancellationToken);
         try
         {
-            if (!TryGetGroupFileMove(this._links, sourceId, destinationId, position, out var source, out var destination) ||
-                source == destination)
+            if (!TryGetGroupFileMove(
+                    this._links,
+                    sourceId,
+                    destinationId,
+                    position,
+                    out var source,
+                    out var destination
+                ) || source == destination)
             {
                 return;
             }
 
             var links = this._links.RemoveAt(source).Insert(destination, this._links[source]);
-            if (this._links[source].Permanent &&
-                !links.Where(static link => link.Permanent).SequenceEqual(this._links.Where(static link => link.Permanent)))
+            if (this._links[source].Permanent && !links.Where(static link => link.Permanent)
+                    .SequenceEqual(this._links.Where(static link => link.Permanent)))
             {
                 await this.SaveReferencesAsync(links, cancellationToken);
             }
@@ -763,8 +776,8 @@ public sealed class CatalogStore
     {
         source = -1;
         destination = -1;
-        if (position is not (CatalogDropPosition.Before or CatalogDropPosition.After) ||
-            destinationId is null || StringComparer.OrdinalIgnoreCase.Equals(sourceId, destinationId))
+        if (position is not (CatalogDropPosition.Before or CatalogDropPosition.After) || destinationId is null ||
+            StringComparer.OrdinalIgnoreCase.Equals(sourceId, destinationId))
         {
             return false;
         }

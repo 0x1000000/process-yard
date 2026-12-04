@@ -53,8 +53,8 @@ public static partial class CatalogValidation
                 var variables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var (name, value) in environment)
                 {
-                    if (string.IsNullOrWhiteSpace(name) || name.Contains('=') || name.Contains('\0') ||
-                        value is null || value.Contains('\0') || !variables.Add(name))
+                    if (string.IsNullOrWhiteSpace(name) || name.Contains('=') || name.Contains('\0') || value is null ||
+                        value.Contains('\0') || !variables.Add(name))
                     {
                         Error(field + ".environment", "Supply unique, valid environment variable names and string values.");
                         break;
@@ -243,7 +243,6 @@ public static partial class CatalogValidation
             var startupFields = launch.StartupKeyword is not null || launch.StartupTimeoutSeconds is not null;
             var cycleFields = launch.Success is not null || launch.Error is not null || launch.Processing is not null;
             var monitoring = launch.EffectiveMonitoring;
-#pragma warning disable CS8524 // Enum.IsDefined rejects unnamed values before the switch.
             var valid = Enum.IsDefined(monitoring) && monitoring switch
             {
                 MonitoringMode.None => !startupFields && !cycleFields,
@@ -253,7 +252,6 @@ public static partial class CatalogValidation
                                                        (launch.Error is null || ValidMarker(launch.Error)) &&
                                                        (launch.Processing is null || ValidMarker(launch.Processing))
             };
-#pragma warning restore CS8524
             if (!valid)
             {
                 Error(field + ".monitoring", "Marker, stream and timeout must match the selected mode.");
@@ -312,8 +310,11 @@ public static partial class CatalogValidation
     public static bool IsValidId(string id) => IdPattern().IsMatch(id);
 
     internal static bool AreValidLockKeys(string? keys) => string.IsNullOrWhiteSpace(keys) ||
-        keys.Split(Preparation.LockKeySeparator, StringSplitOptions.TrimEntries)
-            .All(static key => LockKeyPattern().IsMatch(key));
+                                                           keys.Split(
+                                                                   Preparation.LockKeySeparator,
+                                                                   StringSplitOptions.TrimEntries
+                                                               )
+                                                               .All(static key => LockKeyPattern().IsMatch(key));
 
     public static bool IsValidCatalogId(string id)
     {

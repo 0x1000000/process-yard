@@ -9,6 +9,9 @@ namespace ProcessYard.App.Settings;
 
 internal sealed class SignInStartupPage : WorkspacePage
 {
+    private const string AdministratorStartupHint
+        = "Reopen ProcessYard as administrator to change whether it starts with administrator privileges at sign-in.";
+
     internal SignInStartupPage(string executable, ILogger<SignInStartupPage>? logger = null)
     {
         var startup = new CheckBox { Content = "Start ProcessYard when I sign in", IsEnabled = false };
@@ -29,7 +32,7 @@ internal sealed class SignInStartupPage : WorkspacePage
             IsVisible = !SignInStartup.IsInstallationProtected(executable)
         };
         var busy = false;
-        DesktopApp.SetCommandHint(elevate, !isElevated ? SignInStartup.AdministratorRequiredMessage : null);
+        DesktopApp.SetCommandHint(elevate, !isElevated ? AdministratorStartupHint : null);
 
         var content = new StackPanel
         {
@@ -37,7 +40,7 @@ internal sealed class SignInStartupPage : WorkspacePage
             Spacing = 12,
             Children =
             {
-                FieldLabel.WithHelp(startup, "Open ProcessYard automatically when you sign in to Windows."),
+                FieldLabel.WithHelp(startup, "Open ProcessYard automatically when you sign in to this Windows account."),
                 new StackPanel
                 {
                     Margin = new Thickness(28, 0, 0, 0),
@@ -46,7 +49,7 @@ internal sealed class SignInStartupPage : WorkspacePage
                     {
                         FieldLabel.WithHelp(
                             elevate,
-                            "Start ProcessYard with administrator privileges at sign-in."
+                            "Start ProcessYard with administrator privileges at Windows sign-in. To change this option, open ProcessYard as administrator."
                         ),
                         elevationHint,
                         replacementHint
@@ -58,22 +61,32 @@ internal sealed class SignInStartupPage : WorkspacePage
         };
 
         this.BuildPage("Windows sign-in", new ScrollViewer { Content = FormCard(content) });
-        this.AttachedToVisualTree += async (_, _) => await UpdateAsync(() => SignInStartup.InspectAsync(executable));
+        this.AttachedToVisualTree += async (_, _) => await ExecuteAsync(StartupAction.Inspect);
         startup.IsCheckedChanged += (_, _) => UpdateControls();
         elevate.IsCheckedChanged += (_, _) => UpdateControls();
-        apply.Click += async (_, _) =>
+        apply.Click += async (_, _) => await ExecuteAsync(StartupAction.Apply);
+
+        Task ExecuteAsync(StartupAction action)
         {
-            var enabled = startup.IsChecked == true;
-            await UpdateAsync(
-                () => SignInStartup.ApplyAsync(
-                    enabled,
-                    enabled && elevate.IsChecked == true,
-                    executable,
-                    currentState == SignInStartupStates.EnabledWithElevation
-                ),
-                applying: true
-            );
-        };
+            if (!Enum.IsDefined(action))
+            {
+                throw new ArgumentOutOfRangeException(nameof(action));
+            }
+
+            return action switch
+            {
+                StartupAction.Inspect => UpdateAsync(() => SignInStartup.InspectAsync(executable)),
+                StartupAction.Apply => UpdateAsync(
+                    () => SignInStartup.ApplyAsync(
+                        startup.IsChecked == true,
+                        startup.IsChecked == true && elevate.IsChecked == true,
+                        executable,
+                        currentState == SignInStartupStates.EnabledWithElevation
+                    ),
+                    applying: true
+                )
+            };
+        }
 
         async Task UpdateAsync(Func<Task<SignInStartupStatus>> action, bool applying = false)
         {
@@ -133,7 +146,13 @@ internal sealed class SignInStartupPage : WorkspacePage
             apply.IsEnabled = canEdit && !needsAdministrator && (enabled != wasEnabled || enabled &&
                 currentState != SignInStartupStates.Moved && (currentState == SignInStartupStates.PendingElevation ||
                                                               (elevate.IsChecked == true) != wasElevated));
-            DesktopApp.SetCommandHint(apply, needsAdministrator ? SignInStartup.AdministratorRequiredMessage : null);
+            DesktopApp.SetCommandHint(apply, needsAdministrator ? AdministratorStartupHint : null);
         }
+    }
+
+    private enum StartupAction
+    {
+        Inspect,
+        Apply
     }
 }

@@ -5,11 +5,23 @@ namespace ProcessYard.App.Editors;
 
 internal static class PathPicker
 {
-    internal static Button Browse(TextBox field, string title, bool folder, string? newFileName = null, string? label = null)
+    private enum NavigationAction
+    {
+        OpenFolder,
+        ParentFolder
+    }
+
+    internal static Button Browse(
+        TextBox field,
+        string title,
+        bool folder,
+        string hint,
+        string? newFileName = null,
+        string? label = null)
     {
         var button = new Button { Classes = { "command" } };
         InterfaceIcon.SetButtonLabel(button, "Folder", label ?? title);
-        DesktopApp.SetCommandHint(button, $"Open the picker to {title.ToLowerInvariant()}.");
+        DesktopApp.SetCommandHint(button, hint);
         button.Click += async (_, _) =>
         {
             if (TopLevel.GetTopLevel(field) is Window { Content: DesktopShell shell } &&
@@ -32,8 +44,8 @@ internal static class PathPicker
         var entries = new ListBox { Height = 220 };
         var openFolder = new Button { Content = "Open folder" };
         var parent = new Button { Content = "Parent folder" };
-        DesktopApp.SetCommandHint(openFolder, "Show the contents of the selected folder.");
-        DesktopApp.SetCommandHint(parent, "Show the parent of the current folder.");
+        DesktopApp.SetCommandHint(openFolder, "List the contents of the folder in Path.");
+        DesktopApp.SetCommandHint(parent, "Go up one folder.");
         var status = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var body = new StackPanel
         {
@@ -89,7 +101,26 @@ internal static class PathPicker
                 location.Text = entry;
             }
         };
-        openFolder.Click += async (_, _) =>
+        openFolder.Click += async (_, _) => await NavigateAsync(NavigationAction.OpenFolder);
+        parent.Click += async (_, _) => await NavigateAsync(NavigationAction.ParentFolder);
+
+        Task NavigateAsync(NavigationAction action)
+        {
+            if (!Enum.IsDefined(action))
+            {
+                throw new ArgumentOutOfRangeException(nameof(action));
+            }
+
+            return action switch
+            {
+                NavigationAction.OpenFolder => OpenFolderAsync(),
+                NavigationAction.ParentFolder => Path.GetDirectoryName(directory) is { } parentDirectory
+                    ? LoadAsync(parentDirectory, updateLocation: true)
+                    : Task.CompletedTask
+            };
+        }
+
+        async Task OpenFolderAsync()
         {
             if (AbsolutePath(location.Text) is { } requested && Directory.Exists(requested))
             {
@@ -99,16 +130,9 @@ internal static class PathPicker
             {
                 status.Text = "Enter or select a folder to open.";
             }
-        };
-        parent.Click += async (_, _) =>
-        {
-            if (Path.GetDirectoryName(directory) is { } parentDirectory)
-            {
-                await LoadAsync(parentDirectory, updateLocation: true);
-            }
-        };
+        }
 
-        var prompt = shell.ShowPromptAsync(title, body, "Select", Accept, actionHint: "Use the selected path in the editor.");
+        var prompt = shell.ShowPromptAsync(title, body, "Select", Accept, actionHint: "Fill the original field with this path.");
         if (!prompt.IsCompleted)
         {
             await LoadAsync(directory, updateLocation: false);
@@ -144,11 +168,8 @@ internal static class PathPicker
             {
                 openFolder.IsEnabled = true;
                 parent.IsEnabled = Path.GetDirectoryName(directory) is not null;
-                DesktopApp.SetCommandHint(openFolder, "Show the contents of the selected folder.");
-                DesktopApp.SetCommandHint(
-                    parent,
-                    parent.IsEnabled ? "Show the parent of the current folder." : "The current folder is already at the root."
-                );
+                DesktopApp.SetCommandHint(openFolder, "List the contents of the folder in Path.");
+                DesktopApp.SetCommandHint(parent, parent.IsEnabled ? "Go up one folder." : "Already at the drive or share root.");
             }
         }
     }

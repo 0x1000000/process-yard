@@ -1,3 +1,4 @@
+using ProcessYard.Core.Runtime;
 using ProcessYard.Core.Transitions;
 using ProcessYard.Core.Validation;
 using Xunit;
@@ -6,6 +7,23 @@ namespace ProcessYard.Core.Tests;
 
 public sealed class CoreTests
 {
+    [Fact]
+    public void AppUrlCanOpenOnlyWhileRunning()
+    {
+        var urlStates = Enum.GetValues<ProcessState>()
+        .Where(static state => new RunSnapshot(
+                "app",
+                "app",
+                state,
+                null,
+                null,
+                0
+            ).CanOpenUrl
+        );
+
+        Assert.Equal([ProcessState.Running], urlStates);
+    }
+
     [Theory]
     [InlineData("", "ps")]
     [InlineData(",\"scriptType\":\"ps\"", "ps")]
@@ -40,7 +58,8 @@ public sealed class CoreTests
     [Fact]
     public void CatalogDefaultsToStandardPrivilegesAndRoundTripsElevationOptIns()
     {
-        var catalog = Read("""
+        var catalog = Read(
+            """
             {"groups":[{"id":"folder","name":"Folder","preparationSteps":[
               {"id":"folder-prep","name":"Folder Prep","script":"exit 0","inheritElevation":true}
             ]}],"applications":[{"id":"app","name":"App","launchStep":
@@ -48,14 +67,25 @@ public sealed class CoreTests
               "preparationSteps":[{"id":"prep","name":"Prep","script":"exit 0"}],
               "cleanupSteps":[{"id":"cleanup","name":"Cleanup","script":"exit 0","inheritElevation":true}]
             }]}
-            """);
+            """
+        );
         AssertElevations(catalog);
         AssertElevations(Read(System.Text.Json.JsonSerializer.Serialize(catalog, ProcessYardJson.Default.Catalog)));
         Assert.False(
-            Assert.IsType<Launch>(Assert.Single(Read("""
-                {"groups":[],"applications":[{"id":"app","name":"App","launchStep":
-                  {"id":"launch","name":"Launch","executable":"app.exe"}}]}
-                """).Applications).LaunchStep).InheritElevation);
+            Assert.IsType<Launch>(
+                    Assert.Single(
+                            Read(
+                                    """
+                                    {"groups":[],"applications":[{"id":"app","name":"App","launchStep":
+                                      {"id":"launch","name":"Launch","executable":"app.exe"}}]}
+                                    """
+                                )
+                                .Applications
+                        )
+                        .LaunchStep
+                )
+                .InheritElevation
+        );
 
         static Catalog Read(string json)
             => Assert.IsType<Catalog>(System.Text.Json.JsonSerializer.Deserialize(json, ProcessYardJson.Default.Catalog));

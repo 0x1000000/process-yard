@@ -172,12 +172,13 @@ public sealed class RuntimeHttpTests
             var buildStep = Assert.Single(runtime.Describe("alias")!.Steps!, static step => step.Id == "folder:build");
             var buildElapsed = Assert.IsType<DateTimeOffset>(buildStep.FinishedAt) -
                                Assert.IsType<DateTimeOffset>(buildStep.StartedAt);
-            Assert.Equal($"Elapsed time: {buildElapsed.Minutes}:{buildElapsed.Seconds:00}", buildEntries[1].GetProperty("text").GetString());
-            using var tools = await CallMcpAsync(
-                """{"jsonrpc":"2.0","id":12,"method":"tools/list"}""",
-                listTools: true
+            Assert.Equal(
+                $"Elapsed time: {buildElapsed.Minutes}:{buildElapsed.Seconds:00}",
+                buildEntries[1].GetProperty("text").GetString()
             );
-            var published = tools.RootElement.GetProperty("tools").EnumerateArray()
+            using var tools = await CallMcpAsync("""{"jsonrpc":"2.0","id":12,"method":"tools/list"}""", listTools: true);
+            var published = tools.RootElement.GetProperty("tools")
+                .EnumerateArray()
                 .ToDictionary(static tool => tool.GetProperty("name").GetString()!);
             foreach (var (name, parameter) in new[]
                      {

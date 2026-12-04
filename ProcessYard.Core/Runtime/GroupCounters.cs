@@ -97,7 +97,6 @@ public sealed record GroupCounters(
                 {
                     if (Enum.IsDefined(scriptStatus))
                     {
-#pragma warning disable CS8524 // Unnamed script results are excluded above.
                         (completed, failed, cancelled, notRun) = scriptStatus switch
                         {
                             ScriptRunResult.Succeeded => (completed + 1, failed, cancelled, notRun),
@@ -105,7 +104,6 @@ public sealed record GroupCounters(
                             ScriptRunResult.Cancelled => (completed, failed, cancelled + 1, notRun),
                             ScriptRunResult.NotRun => (completed, failed, cancelled, notRun + 1)
                         };
-#pragma warning restore CS8524
                     }
 
                     continue;
@@ -116,11 +114,13 @@ public sealed record GroupCounters(
                     continue;
                 }
 
-#pragma warning disable CS8524 // Unnamed process states are excluded above.
                 var totals = state switch
                 {
                     ProcessState.Stopped => CountState(stopped: target.RunApplication ? 1 : 0),
-                    ProcessState.Preparing or ProcessState.WaitingForLock or ProcessState.CleaningUp => CountState(preparing: 1, scriptsRunning: target.RunApplication ? 0 : 1),
+                    ProcessState.Preparing or ProcessState.WaitingForLock or ProcessState.CleaningUp => CountState(
+                        preparing: 1,
+                        scriptsRunning: target.RunApplication ? 0 : 1
+                    ),
                     ProcessState.AwaitingStartupKeyword => CountState(preparing: 1, awaitingReadiness: 1),
                     ProcessState.Stopping => CountState(stopping: 1),
                     ProcessState.Completed => CountState(completed: 1),
@@ -129,7 +129,6 @@ public sealed record GroupCounters(
                         or ProcessState.WaitingAfterFailure => CountState(running: 1),
                     ProcessState.WaitingAfterSuccess => CountState(running: 1, waitingAfterSuccess: 1)
                 };
-#pragma warning restore CS8524
                 stopped += totals.Stopped;
                 preparing += totals.Preparing;
                 scriptsRunning += totals.ScriptsRunning;

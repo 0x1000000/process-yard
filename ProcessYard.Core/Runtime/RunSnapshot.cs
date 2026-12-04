@@ -60,6 +60,5 @@ public sealed record RunSnapshot(
 
     public bool CanRestart => !this.IsScheduled && this.State != ProcessState.Stopping;
 
-    public bool CanOpenUrl => this.State is ProcessState.Running or ProcessState.StartupTimedOut or ProcessState.Processing
-        or ProcessState.WaitingAfterSuccess or ProcessState.WaitingAfterFailure;
+    public bool CanOpenUrl => this.State == ProcessState.Running;
 }

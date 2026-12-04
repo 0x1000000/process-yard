@@ -161,7 +161,7 @@ public sealed class LinkedGroupFileTests
         var store = await CatalogStore.OpenAsync(temporary.Primary);
         await store.AddGroupFileAsync(first, permanent: true);
         await store.AddGroupFileAsync(second, permanent: true);
-        await using (var locked = new FileStream(first, FileMode.Open, FileAccess.Read, FileShare.Read))
+        await using (new FileStream(first, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             var outcomes = await store.CommitBatchAsync(
                 [
@@ -310,8 +310,10 @@ public sealed class LinkedGroupFileTests
         );
         root = root with
         {
-            Environment = ImmutableDictionary<string, string>.Empty
-                .Add(CatalogStore.ConfigDirectoryVariable.ToLowerInvariant(), "inherited")
+            Environment = ImmutableDictionary<string, string>.Empty.Add(
+                CatalogStore.ConfigDirectoryVariable.ToLowerInvariant(),
+                "inherited"
+            )
         };
         await File.WriteAllTextAsync(path, temporary.Definition(ns, root, app));
 
@@ -354,9 +356,9 @@ public sealed class LinkedGroupFileTests
             (Assert.Single(session.Catalog.Current.Groups).Id, Assert.Single(session.Catalog.Current.Groups).Name)
         );
         Assert.Equal("renamed:app", Assert.Single(session.Catalog.Current.Applications).Id);
-        var savedRoot = Assert.Single(JsonSerializer.Deserialize(
-                await File.ReadAllTextAsync(path), CatalogDocumentJson.Default.CatalogDocument
-            )!.Groups);
+        var savedRoot = Assert.Single(
+            JsonSerializer.Deserialize(await File.ReadAllTextAsync(path), CatalogDocumentJson.Default.CatalogDocument)!.Groups
+        );
         Assert.NotNull(savedRoot.Environment);
         Assert.Equal("inherited", savedRoot.Environment[CatalogStore.ConfigDirectoryVariable]);
         Assert.Empty((await CatalogStore.OpenAsync(temporary.Primary)).GroupFiles);

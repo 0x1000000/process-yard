@@ -118,13 +118,16 @@ internal sealed class CatalogDragDrop(CatalogStore catalog, Func<bool, string, s
                 args.Handled = true;
             }
         );
-        DragDrop.AddDragLeaveHandler(surface, (_, _) =>
-        {
-            if (ReferenceEquals(this._highlightedTarget, surface))
+        DragDrop.AddDragLeaveHandler(
+            surface,
+            (_, _) =>
             {
-                this.UpdateHighlight(null, null);
+                if (ReferenceEquals(this._highlightedTarget, surface))
+                {
+                    this.UpdateHighlight(null, null);
+                }
             }
-        });
+        );
         DragDrop.AddDropHandler(
             surface,
             async (_, args) =>

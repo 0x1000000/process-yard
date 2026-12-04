@@ -143,7 +143,12 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             {
                 foreach (var step in definition.CleanupSteps)
                 {
-                    steps.Add(ObserveStep(step.Id, step.Name, false, target?.Buffers.GetValueOrDefault(step.Id)) with { IsCleanup = true });
+                    steps.Add(
+                        ObserveStep(step.Id, step.Name, false, target?.Buffers.GetValueOrDefault(step.Id)) with
+                        {
+                            IsCleanup = true
+                        }
+                    );
                 }
             }
 
@@ -189,8 +194,8 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             var run = this._runs.GetValueOrDefault(targetKey);
             var target = this._targets.GetValueOrDefault(targetKey);
             if (waiting
-                ? operation is null || !groups.Any(group => operation.PreparingGroups.Contains(group.Id))
-                : target?.Snapshot.State != ProcessState.Preparing || run is null)
+                    ? operation is null || !groups.Any(group => operation.PreparingGroups.Contains(group.Id))
+                    : target?.Snapshot.State != ProcessState.Preparing || run is null)
             {
                 return null;
             }
@@ -401,7 +406,7 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         id is null ? null : new CatalogTopology(this.catalog.Current).FolderStopTargets(id).Select(Key)
     );
 
-    internal (int Start, int Stop, int Restart) GetFolderActionAvailability(string? id)
+    internal LifecycleAvailability GetFolderActionAvailability(string? id)
     {
         lock (this._gate)
         {
@@ -414,25 +419,33 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             var topology = new CatalogTopology(document);
             var work = SelectOccurrences(topology.FolderStart(id)).ToArray();
             var start = work.Where(occurrence =>
-            {
-                var key = Key(occurrence.Target);
-                return !this._deletingTargets.Contains(key) && !this._operations.ContainsKey(key) &&
-                       !this._runs.ContainsKey(key) && !this._restartingTargets.ContainsKey(key) &&
-                       this.ReadSnapshot(document, occurrence.Occurrence).CanStart;
-            }).Select(static occurrence => Key(occurrence.Target)).Distinct(Ids).Count();
+                    {
+                        var key = Key(occurrence.Target);
+                        return !this._deletingTargets.Contains(key) && !this._operations.ContainsKey(key) &&
+                               !this._runs.ContainsKey(key) && !this._restartingTargets.ContainsKey(key) &&
+                               this.ReadSnapshot(document, occurrence.Occurrence).CanStart;
+                    }
+                )
+                .Select(static occurrence => Key(occurrence.Target))
+                .Distinct(Ids)
+                .Count();
             var stopKeys = id is null
                 ? this._runs.Keys.Concat(this._operations.Keys).Concat(this._restartingTargets.Keys)
                 : topology.FolderStopTargets(id).Select(Key);
-            var stop = stopKeys.Distinct(Ids).Count(key =>
-                (this._operations.TryGetValue(key, out var operations) &&
-                 operations.Any(operation => !operation.TargetCancellation[key].IsCancellationRequested &&
-                     operation.Waiting.Any(occurrence => Ids.Equals(operation.OccurrenceTargets[occurrence], key)))) ||
-                (this._restartingTargets.TryGetValue(key, out var restart) && !restart.Cancellation.IsCancellationRequested) ||
-                (this._runs.TryGetValue(key, out var run) && !run.Cancellation.IsCancellationRequested &&
-                 this._targets[key].Snapshot.FinishedAt is null));
-            var restart = work.Select(static occurrence => Key(occurrence.Target)).Distinct(Ids)
+            var stop = stopKeys.Distinct(Ids)
+                .Count(key => (this._operations.TryGetValue(key, out var operations) && operations.Any(operation
+                                  => !operation.TargetCancellation[key].IsCancellationRequested &&
+                                     operation.Waiting.Any(occurrence => Ids.Equals(operation.OccurrenceTargets[occurrence], key))
+                              )) ||
+                              (this._restartingTargets.TryGetValue(key, out var restart) &&
+                               !restart.Cancellation.IsCancellationRequested) ||
+                              (this._runs.TryGetValue(key, out var run) && !run.Cancellation.IsCancellationRequested &&
+                               this._targets[key].Snapshot.FinishedAt is null)
+                );
+            var restart = work.Select(static occurrence => Key(occurrence.Target))
+                .Distinct(Ids)
                 .Count(this.CanRestartActiveTarget);
-            return (start, stop, restart);
+            return new(start, restart, stop);
         }
     }
 
@@ -629,8 +642,8 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         }
 
         var occurrence = Key(entry);
-        var waiting = this._operations.GetValueOrDefault(targetId)?
-            .FirstOrDefault(operation => operation.Waiting.Contains(occurrence));
+        var waiting = this._operations.GetValueOrDefault(targetId)
+            ?.FirstOrDefault(operation => operation.Waiting.Contains(occurrence));
         if (waiting is null)
         {
             var local = snapshot.State == ProcessState.Preparing && target is not null
@@ -650,18 +663,19 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         };
         var shared = requirements.SelectMany(group => group.PreparationSteps.IsDefaultOrEmpty
                 ? Enumerable.Empty<StepRun?>()
-                : group.PreparationSteps.Select(step => waiting.GroupOutput.GetValueOrDefault(CatalogTopology.SharedStepId(group, step))))
+                : group.PreparationSteps.Select(step
+                    => waiting.GroupOutput.GetValueOrDefault(CatalogTopology.SharedStepId(group, step))
+                )
+            )
             .FirstOrDefault(static step => step?.LockRequest is not null);
         return WithLockStatus(scheduled, shared);
 
         static RunSnapshot WithLockStatus(RunSnapshot snapshot, StepRun? step)
         {
             var keys = step?.LockRequest?.GetBlockingKeys();
-            return string.IsNullOrEmpty(keys) ? snapshot : snapshot with
-            {
-                State = ProcessState.WaitingForLock,
-                Activity = $"Waiting for lock ({keys})"
-            };
+            return string.IsNullOrEmpty(keys)
+                ? snapshot
+                : snapshot with { State = ProcessState.WaitingForLock, Activity = $"Waiting for lock ({keys})" };
         }
     }
 
@@ -689,8 +703,14 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         async Task<WorkResult> RunStepsAsync()
         {
             var (result, _) = await this.RunScriptStepsAsync(
-                group.Id, operation.GroupScopes[group.Id], group.PreparationSteps, true, CaptureGroupStep,
-                "Group step", cancellationToken);
+                group.Id,
+                operation.GroupScopes[group.Id],
+                group.PreparationSteps,
+                true,
+                CaptureGroupStep,
+                "Group step",
+                cancellationToken
+            );
             return result;
 
             StepRun CaptureGroupStep(Preparation step)
@@ -818,7 +838,9 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             if (sharedStartTopology is not null && branch.Work is { } requested)
             {
                 coordination = this._sharedStarts.Enqueue(
-                    requested.LockScope, requested.Prerequisites.Select(static group => group.Id).ToArray());
+                    requested.LockScope,
+                    requested.Prerequisites.Select(static group => group.Id).ToArray()
+                );
                 using var cancelCoordination = cancellation.Token.Register(coordination.CancelPending);
                 await coordination.Granted.Task.WaitAsync(cancellation.Token);
                 Task[] peerCleanup;
@@ -915,7 +937,10 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                 {
                     if (!operation.GroupCancellation.ContainsKey(group.Id))
                     {
-                        operation.GroupCancellation.Add(group.Id, CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token));
+                        operation.GroupCancellation.Add(
+                            group.Id,
+                            CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token)
+                        );
                         operation.GroupScopes.Add(group.Id, occurrence.LockScope);
                     }
                 }
@@ -1008,8 +1033,9 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                 {
                     foreach (var operation in operations)
                     {
-                        if (operation.TargetCancellation.All(pair =>
-                                Ids.Equals(pair.Key, targetId) || pair.Value.IsCancellationRequested))
+                        if (operation.TargetCancellation.All(pair
+                                => Ids.Equals(pair.Key, targetId) || pair.Value.IsCancellationRequested
+                            ))
                         {
                             cleanup.Add(operation.Cancellation.CancelAsync());
                             cleanup.Add(operation.Completion.Task);
@@ -1019,9 +1045,10 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                         operation.Waiting.RemoveWhere(id => Ids.Equals(operation.OccurrenceTargets[id], targetId));
                         foreach (var (groupId, source) in operation.GroupCancellation)
                         {
-                            if (!operation.Requirements.Any(requirement =>
-                                !operation.TargetCancellation[operation.OccurrenceTargets[requirement.Key]].IsCancellationRequested &&
-                                requirement.Value.Any(group => Ids.Equals(group.Id, groupId))))
+                            if (!operation.Requirements.Any(requirement
+                                    => !operation.TargetCancellation[operation.OccurrenceTargets[requirement.Key]]
+                                        .IsCancellationRequested && requirement.Value.Any(group => Ids.Equals(group.Id, groupId))
+                                ))
                             {
                                 cleanup.Add(source.CancelAsync());
                             }
@@ -1053,13 +1080,19 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         try
         {
             var (preparation, preparationExit) = await this.RunScriptStepsAsync(
-                entry.Id, run.Occurrence.LockScope, entry.PreparationSteps, true,
+                entry.Id,
+                run.Occurrence.LockScope,
+                entry.PreparationSteps,
+                true,
                 step =>
                 {
                     ranLocalStep = true;
                     return this.Capture(target, step.Id, startedAt: null);
                 },
-                "Preparation step", token, run.Occurrence);
+                "Preparation step",
+                token,
+                run.Occurrence
+            );
             if (!preparation.Succeeded)
             {
                 Finish(ProcessState.Failed, preparationExit, preparation.Detail);
@@ -1104,14 +1137,12 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                                 throw new InvalidOperationException("Unsupported monitoring mode.");
                             }
 
-#pragma warning disable CS8524 // Unnamed monitoring modes are rejected above.
                             var initial = monitoring switch
                             {
                                 MonitoringMode.None => ProcessState.Running,
                                 MonitoringMode.ContinuousProcessing => ProcessState.Processing,
                                 MonitoringMode.StartupReadiness => ProcessState.AwaitingStartupKeyword
                             };
-#pragma warning restore CS8524
                             this._logger?.LogInformation(
                                 "Managed process launched for {TargetId} with state {State}, PID {ProcessId}, after {ElapsedMilliseconds:F1} ms",
                                 entry.Id,
@@ -1190,8 +1221,15 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             if (runCleanup)
             {
                 await this.RunScriptStepsAsync(
-                    entry.Id, run.Occurrence.LockScope, entry.CleanupSteps, exit == 0,
-                    step => this.Capture(target, step.Id, startedAt: null), "Cleanup step", token, run.Occurrence);
+                    entry.Id,
+                    run.Occurrence.LockScope,
+                    entry.CleanupSteps,
+                    exit == 0,
+                    step => this.Capture(target, step.Id, startedAt: null),
+                    "Cleanup step",
+                    token,
+                    run.Occurrence
+                );
             }
 
             Finish(processState, exit, processFailure);
@@ -1251,6 +1289,7 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                     exception.HResult
                 );
             }
+
             if (processExit is { } exit)
             {
                 Finish(exit == 0 ? ProcessState.Completed : ProcessState.Failed, exit, processFailure);
@@ -1308,8 +1347,14 @@ public sealed partial class RuntimeManager : IAsyncDisposable
     }
 
     private async Task<(WorkResult Result, int? ExitCode)> RunScriptStepsAsync(
-        string ownerId, string scope, ImmutableArray<Preparation> steps, bool previousSucceeded,
-        Func<Preparation, StepRun> capture, string stepLabel, CancellationToken token, StartOccurrence? placement = null)
+        string ownerId,
+        string scope,
+        ImmutableArray<Preparation> steps,
+        bool previousSucceeded,
+        Func<Preparation, StepRun> capture,
+        string stepLabel,
+        CancellationToken token,
+        StartOccurrence? placement = null)
     {
         var result = new WorkResult(previousSucceeded);
         int? exitCode = null;
@@ -1358,15 +1403,20 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         => new(new(targetId, id, this.settings.RetainedLines, this.settings.RetainedCharacters), startedAt);
 
     private async Task<(int? ExitCode, string? Timeout)> RunPreparationAsync(
-        string ownerId, string scope, Preparation definition, StepRun step, CancellationToken token)
+        string ownerId,
+        string scope,
+        Preparation definition,
+        StepRun step,
+        CancellationToken token)
     {
         var keys = definition.GetLockKeys();
         using var deadline = keys.Length == 0 ? null : CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline?.CancelAfter(PreparationLockTimeout.Duration(this.settings.PreparationLockTimeoutTenths));
         var executionToken = deadline?.Token ?? token;
         using var request = keys.Length == 0 ? null : this._preparationLocks.Enqueue(scope, keys);
-        using var cancelRequest = request is null ? default : executionToken.UnsafeRegister(
-            static value => ((PreparationLocks.Request)value!).CancelPending(), request);
+        using var cancelRequest = request is null
+            ? default
+            : executionToken.UnsafeRegister(static value => ((PreparationLocks.Request)value!).CancelPending(), request);
         var state = ProcessState.Failed;
         int? exit = null;
         string? diagnostic = null;
@@ -1466,10 +1516,7 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             step?.ExitCode,
             page is { Entries.IsEmpty: false },
             page?.Truncated == true
-        )
-        {
-            BlockingLockKeys = step?.LockRequest?.GetBlockingKeys()
-        };
+        ) { BlockingLockKeys = step?.LockRequest?.GetBlockingKeys() };
     }
 
     private void UpdateWatches()
@@ -1581,9 +1628,10 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         var definition = this.ActiveDefinition(work.Target);
         return (!definition.PreparationSteps.IsDefaultOrEmpty &&
                 definition.PreparationSteps.Any(step => Ids.Equals(step.Id, stepId))) ||
-               Ids.Equals(definition.LaunchStep?.Id, stepId) ||
-               (definition.RunApplication && !definition.CleanupSteps.IsDefaultOrEmpty &&
-                definition.CleanupSteps.Any(step => Ids.Equals(step.Id, stepId)));
+               Ids.Equals(definition.LaunchStep?.Id, stepId) || (definition.RunApplication &&
+                                                                 !definition.CleanupSteps.IsDefaultOrEmpty &&
+                                                                 definition.CleanupSteps.Any(step => Ids.Equals(step.Id, stepId)
+                                                                 ));
     }
 
     private Entry ActiveDefinition(Entry configured)
@@ -1646,7 +1694,9 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         {
             foreach (var step in definition.CleanupSteps)
             {
-                steps.Add(ObserveStep(step.Id, step.Name, false, target.Buffers.GetValueOrDefault(step.Id)) with { IsCleanup = true });
+                steps.Add(
+                    ObserveStep(step.Id, step.Name, false, target.Buffers.GetValueOrDefault(step.Id)) with { IsCleanup = true }
+                );
             }
         }
 

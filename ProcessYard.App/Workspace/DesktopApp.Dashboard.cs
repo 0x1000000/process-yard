@@ -10,6 +10,10 @@ using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using ProcessYard.App.Actions;
+using ProcessYard.App.Actions.Enums;
+using ProcessYard.App.Actions.Models;
+using ProcessYard.App.Actions.Services;
 using ProcessYard.App.Editors;
 using ProcessYard.App.Output;
 using ProcessYard.App.Settings;
@@ -37,14 +41,17 @@ internal sealed partial class DesktopApp
         IReadOnlySet<object>? expandedGroups = null)
     {
         const double minimumWorkspaceWidth = 944;
+        const double minimumGridWorkspaceWidth = 1120;
         const double splitterWidth = 5;
         const int elapsedRefreshIntervalSeconds = 1;
+        this._applyOverviewViewMode = null;
         var catalog = store?.Current;
         var dashboard = new Grid { ColumnDefinitions = new("294,Auto,*") };
         var navigation = new StackPanel { Spacing = 1 };
         var details = new StackPanel { Spacing = 8 };
         var detailPage = new Grid { RowDefinitions = new("Auto,*"), RowSpacing = 8, Margin = new Thickness(22, 14) };
         detailPage.Children.Add(details);
+        var workspaceMinWidth = minimumWorkspaceWidth;
         var workspaceContent = new Border { Child = detailPage, Width = minimumWorkspaceWidth };
         var workspace = new ScrollViewer
         {
@@ -59,7 +66,7 @@ internal sealed partial class DesktopApp
         {
             var scale = window.RenderScaling;
             var viewportWidth = Math.Floor(workspace.Viewport.Width * scale) / scale;
-            workspaceContent.Width = Math.Max(minimumWorkspaceWidth, viewportWidth);
+            workspaceContent.Width = Math.Max(workspaceMinWidth, viewportWidth);
         };
         var choices = new Dictionary<object, Control>();
         var expanders = new Dictionary<object, Panel>();
@@ -68,7 +75,9 @@ internal sealed partial class DesktopApp
             ? GroupCounters.Build(catalog, [])
             : System.Collections.Immutable.ImmutableDictionary<string, GroupCounters>.Empty;
         var visibleCounts = new Dictionary<string, GroupCounterIndicators>(StringComparer.OrdinalIgnoreCase);
-        var activeCardUpdates = new Dictionary<string, Action<RunSnapshot?>>(StringComparer.OrdinalIgnoreCase);
+        var refreshFolderActions = new List<Action>();
+        Dictionary<CatalogActionSubject, LifecycleAvailability>? lifecycleRefresh = null;
+        var activeLifecycleUpdates = new List<Action>();
         var visibleStatuses = new Dictionary<string, Action<RunSnapshot?>>(StringComparer.OrdinalIgnoreCase);
         var catalogColumn = dashboard.ColumnDefinitions[0];
         catalogColumn.Width = new GridLength(this._preferences.NavigationWidth);
@@ -78,12 +87,12 @@ internal sealed partial class DesktopApp
         var title = new TextBlock { Text = "Applications", Classes = { "section-title" }, Margin = new Thickness(16, 18, 12, 8) };
         DockPanel.SetDock(title, Dock.Top);
         sidebar.Children.Add(title);
-        sidebar.Children.Add(new ScrollViewer
-        {
-            Name = "CatalogTreeScroll",
-            Content = navigation,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
-        });
+        sidebar.Children.Add(
+            new ScrollViewer
+            {
+                Name = "CatalogTreeScroll", Content = navigation, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            }
+        );
         dashboard.Children.Add(new Border { Name = "ApplicationCatalog", Classes = { "catalog" }, Child = sidebar });
         var splitter = new GridSplitter
         {
@@ -111,26 +120,19 @@ internal sealed partial class DesktopApp
         GroupCounterIndicators? visibleRoot = null;
         GroupCounters? rootCounts = null;
         const string rootName = "All applications";
-        const string createApplicationLabel = "Create application";
-        const string createGroupLabel = "Create group";
-        const string addLinkLabel = "Add link";
-        const string createGroupFileLabel = "Create group in file…";
-        const string linkGroupFileLabel = "Link existing group file…";
-        const string createGroupFileHint = "Create a JSON file for a new top-level group and register it in this catalog.";
-        const string linkGroupFileHint = "Register an existing group JSON file so edits are saved back to that file.";
-        const string reloadGroupFileHint = "Stop this group's apps and load the latest definitions from disk.";
         const string deleteGroupLabel = "Delete group";
         var rootHeader = CatalogChoice(
-            CatalogRowLabel(InterfaceIcon.Create("Element4"), rootName, rootSummary),
+            CatalogRowLabel(InterfaceIcon.Create("Element4"), CatalogName(rootName), rootSummary),
             () => ShowGroup(null),
             rootName
         );
+        DesktopApp.SetCommandHint(rootHeader, $"Open {rootName} to see top-level apps and groups and their run status.");
         var dragDrop = store is null
             ? null
             : new CatalogDragDrop(
                 store,
-                (group, source, destination, position) => ChangeCatalogAsync(() =>
-                    group && store.CanReorderGroupFile(source, destination, position)
+                (group, source, destination, position) => ChangeCatalogAsync(()
+                    => group && store.CanReorderGroupFile(source, destination, position)
                         ? store.ReorderGroupFileAsync(source, destination, position)
                         : store.CommitAsync(
                             source,
@@ -138,9 +140,12 @@ internal sealed partial class DesktopApp
                         )
                 )
             );
-        var refreshFolderActions = new List<Action>();
         var rootRow = CatalogRow(
-            rootKey, rootHeader, 0, name: rootName, menu: store is null ? null : GroupMenu(null),
+            rootKey,
+            rootHeader,
+            0,
+            name: rootName,
+            menu: store is null ? null : GroupMenu(null),
             lifecycleActions: catalog is null || applications is null ? null : FolderActions(null, rootName)
         );
         dragDrop?.Target(rootRow, null, group: true);
@@ -158,7 +163,10 @@ internal sealed partial class DesktopApp
         if (catalog is null || applications is null)
         {
             rootHeader.IsEnabled = false;
-            DesktopApp.SetCommandHint(rootHeader, "The application catalog is unavailable.");
+            DesktopApp.SetCommandHint(
+                rootHeader,
+                "The application catalog is unavailable. See the error in the Apps pane for details."
+            );
             return dashboard;
         }
 
@@ -205,7 +213,16 @@ internal sealed partial class DesktopApp
                     while (!token.IsCancellationRequested)
                     {
                         var change = applications.WaitForRuntimeChangeAsync(token);
-                        RefreshCounters();
+                        lifecycleRefresh = new();
+                        try
+                        {
+                            RefreshCounters();
+                        }
+                        finally
+                        {
+                            lifecycleRefresh = null;
+                        }
+
                         await change;
                     }
                 }
@@ -232,6 +249,7 @@ internal sealed partial class DesktopApp
                 foreach (var (id, (runApplication, update)) in rowUpdates)
                 {
                     var state = applications.ReadRuntime(id);
+                    lifecycleRefresh?.TryAdd(CatalogActionSubject.Entry(id), LifecycleAvailability.ForEntry(state));
                     update(state);
                     if (state is not null && RuntimeStatusLabels.HasLiveElapsedTime(state, runApplication))
                     {
@@ -240,10 +258,6 @@ internal sealed partial class DesktopApp
                     else
                     {
                         liveStatuses.Remove(id);
-                    }
-                    if (activeCardUpdates.TryGetValue(id, out var updateCard))
-                    {
-                        updateCard(state);
                     }
 
                     if (visibleStatuses.TryGetValue(id, out var updateStatus))
@@ -255,6 +269,11 @@ internal sealed partial class DesktopApp
                     {
                         states.Add(state);
                     }
+                }
+
+                foreach (var refresh in activeLifecycleUpdates)
+                {
+                    refresh();
                 }
 
                 var groups = GroupCounters.Build(catalog, states, out var root);
@@ -278,15 +297,10 @@ internal sealed partial class DesktopApp
             }
         }
 
-        if (selection is { } currentSelection)
+        if (selection is { Key: var selectionKey })
         {
-            var selected = entries.FirstOrDefault(row => Equals(
-                    ManagedApplications.SelectionKey(row.Occurrence),
-                    currentSelection.Key
-                )
-            );
-            var group = catalog.Groups.FirstOrDefault(item => Equals(ManagedApplications.SelectionKey(item), currentSelection.Key)
-            );
+            var selected = entries.FirstOrDefault(row => Equals(ManagedApplications.SelectionKey(row.Occurrence), selectionKey));
+            var group = catalog.Groups.FirstOrDefault(item => Equals(ManagedApplications.SelectionKey(item), selectionKey));
             if (selected is { } row)
             {
                 ShowDetails(row.Occurrence, row.Target);
@@ -323,17 +337,19 @@ internal sealed partial class DesktopApp
             => StringComparer.OrdinalIgnoreCase.Equals(row.Occurrence.GroupBehavior?.GroupId, groupId)
         );
 
-        string GroupTitle(Group group) => $"{group.Name} ({groupCounts[group.Id].Rows})";
+        CountedLabel GroupTitle(Group group) => new(group.Name, groupCounts[group.Id].Rows);
 
-        ((Group Group, Control Prefix)[] Groups, (ManagedApplicationRow Row, Control Prefix)[] Apps)
-            ChildrenWithPrefixes(string? groupId)
+        ((Group Group, Control Prefix)[] Groups, (ManagedApplicationRow Row, Control Prefix)[] Apps) ChildrenWithPrefixes(
+            string? groupId)
         {
             var sequence = 0;
             // Folder startup visits groups before entries.
             var groups = Groups(groupId)
-                .Select(group => (group, StartupPrefix(group.GroupBehavior, ref sequence))).ToArray();
+                .Select(group => (group, StartupPrefix(group.GroupBehavior, ref sequence, isGroup: true)))
+                .ToArray();
             var apps = Entries(groupId)
-                .Select(row => (row, StartupPrefix(row.Occurrence.GroupBehavior, ref sequence))).ToArray();
+                .Select(row => (row, StartupPrefix(row.Occurrence.GroupBehavior, ref sequence, isGroup: false)))
+                .ToArray();
             return (groups, apps);
         }
 
@@ -353,15 +369,19 @@ internal sealed partial class DesktopApp
                     Background = Brushes.Transparent,
                     Children = { statusGlyph, status }
                 };
+                var browser = AppUrlButton(entry, target);
                 var choice = CatalogChoice(
-                    CatalogRowLabel(AppIcon(entry, target), name, statusLine), () => ShowDetails(entry, target), name
+                    CatalogRowLabel(AppIcon(entry, target), WithAppUrl(CatalogName(name), browser), statusLine),
+                    () => ShowDetails(entry, target),
+                    name
                 );
                 var updateGlyph = StatusGlyphUpdater(statusGlyph, status);
                 var lifecycle = owner?.Runtime is { } runtime
                     ? LifecycleActions(
-                        name, target.RunApplication ? "Start" : "Run",
-                        () => EntryActions(runtime.Get(entry.Id)),
-                        () => runtime.StartAsync(entry.Id), () => runtime.StopAsync(entry.Id), () => runtime.RestartAsync(entry.Id)
+                        name,
+                        target.RunApplication ? "Start" : "Run",
+                        runtime,
+                        CatalogActionSubject.Entry(entry.Id)
                     )
                     : default;
                 rowUpdates.Add(
@@ -369,7 +389,8 @@ internal sealed partial class DesktopApp
                     (target.RunApplication, snapshot =>
                     {
                         updateGlyph(ShowStatus(status, snapshot, target.RunApplication, owner?.Runtime));
-                        lifecycle.Update?.Invoke(EntryActions(snapshot));
+                        lifecycle.Update?.Invoke(LifecycleAvailability.ForEntry(snapshot));
+                        SetAppUrlVisibility(browser, snapshot);
                         var state = RuntimeStatusLabels.GetLabel(snapshot?.State ?? ProcessState.Stopped);
                         var description = target.RunApplication && state != status.Text
                             ? $"{name}, {state}, {status.Text}"
@@ -379,10 +400,9 @@ internal sealed partial class DesktopApp
                             Avalonia.Automation.AutomationProperties.SetName(choice, description);
                         }
 
-                        var statusHint
-                            = $"Current runtime status for {name}. {StatusHint(status, snapshot, target.RunApplication)}";
+                        var statusHint = $"Runtime status for {name}: {StatusHint(status, snapshot, target.RunApplication)}";
                         DesktopApp.SetCommandHint(statusLine, statusHint);
-                        DesktopApp.SetCommandHint(choice, $"Show details for {name}. {statusHint}");
+                        DesktopApp.SetCommandHint(choice, $"Open controls, runtime status, and output for {name}. {statusHint}");
                     })
                 );
                 rowUpdates[entry.Id].Update(applications!.ReadRuntime(entry.Id));
@@ -393,7 +413,7 @@ internal sealed partial class DesktopApp
                         depth,
                         entry.Id,
                         name,
-                        EntryMenu(entry, target, true),
+                        EntryMenu(entry, target),
                         lifecycleActions: lifecycle.Panel,
                         prefix: prefix
                     )
@@ -426,11 +446,11 @@ internal sealed partial class DesktopApp
                             ShowGroup(group);
                         }
                     },
-                    title
+                    title.Caption
                 );
                 DesktopApp.SetCommandHint(
                     choice,
-                    $"Show details for {group.Name}. Activate the selected group again to expand it."
+                    $"Open the overview for {group.Name}. Select {group.Name} again to expand its entries in the tree."
                 );
                 var disclosure = new Button { Classes = { "tree-action" } };
                 UpdateDisclosure();
@@ -464,25 +484,34 @@ internal sealed partial class DesktopApp
                     disclosure.Content = InterfaceIcon.Create(children.IsVisible ? "ChevronDown" : "ChevronRight");
                     var action = children.IsVisible ? "Collapse" : "Expand";
                     Avalonia.Automation.AutomationProperties.SetName(disclosure, $"{action} {group.Name}");
-                    DesktopApp.SetCommandHint(disclosure, $"{action} the entries in {group.Name}.");
+                    DesktopApp.SetCommandHint(
+                        disclosure,
+                        children.IsVisible
+                            ? $"Hide the entries under {group.Name} in the tree."
+                            : $"Show the entries under {group.Name} in the tree."
+                    );
                 }
             }
         }
 
-        static Control StartupPrefix(Placement? placement, ref int sequence)
+        static Control StartupPrefix(Placement? placement, ref int sequence, bool isGroup)
         {
             if (placement?.IncludeInFolderActions == false)
             {
                 return PrefixIcon(
-                    "ExcludedPlacement", "Excluded from folder actions",
-                    "Folder actions skip this item."
+                    "ExcludedPlacement",
+                    "Excluded from folder actions",
+                    isGroup
+                        ? "Parent group actions skip this group. Stop All can still stop its running apps."
+                        : "Group Start and Restart skip this item. Group Stop can still stop it if it is running."
                 );
             }
 
             if (placement?.AllowParallelStart == true)
             {
                 return PrefixIcon(
-                    "ParallelPlacement", "Parallel startup",
+                    "ParallelPlacement",
+                    "Parallel startup",
                     "This item can start alongside other items in its folder."
                 );
             }
@@ -495,7 +524,7 @@ internal sealed partial class DesktopApp
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            return WithHint(label, $"Sequential startup position {number} in this folder.");
+            return WithHint(label, $"Starts at position {number} in this folder's sequential startup order.");
         }
 
         static Control PrefixIcon(string key, string label, string hint)
@@ -529,8 +558,7 @@ internal sealed partial class DesktopApp
             const double indentWidth = 16;
             var content = new Grid
             {
-                ColumnDefinitions = new("26,Auto,*,Auto,Auto,Auto"),
-                Margin = new Thickness(4 + depth * indentWidth, 0, 4, 0)
+                ColumnDefinitions = new("26,Auto,*,Auto,Auto,Auto"), Margin = new Thickness(4 + depth * indentWidth, 0, 4, 0)
             };
             if (disclosure is not null)
             {
@@ -585,6 +613,18 @@ internal sealed partial class DesktopApp
             return row;
         }
 
+        LifecycleAvailability ReadLifecycle(CatalogActionSubject subject)
+        {
+            if (lifecycleRefresh?.TryGetValue(subject, out var cached) == true)
+            {
+                return cached;
+            }
+
+            var counts = owner?.Runtime is { } runtime ? new CatalogActionService(runtime).DescribeLifecycle(subject) : default;
+            lifecycleRefresh?.TryAdd(subject, counts);
+            return counts;
+        }
+
         Control? FolderActions(string? id, string name)
         {
             if (owner?.Runtime is not { } runtime)
@@ -592,86 +632,137 @@ internal sealed partial class DesktopApp
                 return null;
             }
 
-            var actions = LifecycleActions(
-                name, "Start", ReadAvailability,
-                () => runtime.StartFolderAsync(id), () => runtime.StopFolderAsync(id), () => runtime.RestartActiveAsync(id)
-            );
+            var actions = LifecycleActions(name, "Start", runtime, CatalogActionSubject.Folder(id));
             refreshFolderActions.Add(() => actions.Update(ReadAvailability()));
             return actions.Panel;
 
-            (int Start, int Stop, int Restart) ReadAvailability() => runtime.GetFolderActionAvailability(id);
+            LifecycleAvailability ReadAvailability() => ReadLifecycle(CatalogActionSubject.Folder(id));
         }
 
-        static (int Start, int Stop, int Restart) EntryActions(RunSnapshot? snapshot)
-            => snapshot is null ? default : (
-                snapshot.CanStart ? 1 : 0, snapshot.CanStop ? 1 : 0, snapshot.CanStop && snapshot.CanRestart ? 1 : 0
-            );
-
-        static (StackPanel Panel, Action<(int Start, int Stop, int Restart)> Update) LifecycleActions(
-            string name,
+        void AddHeaderLifecycle(
+            Panel panel,
+            RuntimeManager runtime,
+            CatalogActionSubject subject,
             string startLabel,
-            Func<(int Start, int Stop, int Restart)> readAvailability,
-            Func<Task> start,
-            Func<Task> stop,
-            Func<Task> restart)
+            string subjectName,
+            bool separateFollowing = false)
         {
-            const double buttonSpacing = 4;
-            const string startBrush = "YardPositive";
-            const string stopBrush = "YardDanger";
-            const string restartBrush = "YardAccent";
-            var startAction = ActionButton(startLabel, "Play", startBrush, start, static availability => availability.Start);
-            var stopAction = ActionButton("Stop", InterfaceIcon.StopAction, stopBrush, stop, static availability => availability.Stop);
-            var restartAction = ActionButton("Restart", "Refresh", restartBrush, restart, static availability => availability.Restart);
-            var panel = new StackPanel
+            var service = new CatalogActionService(runtime);
+            var buttons = new Dictionary<CatalogActionId, (Button Button, CountedLabel Label)>();
+            foreach (var action in CatalogActionService.Describe(ReadLifecycle(subject), startLabel))
             {
-                Orientation = Orientation.Horizontal,
-                Spacing = buttonSpacing,
-                VerticalAlignment = VerticalAlignment.Center,
-                Children = { startAction.Button, restartAction.Button, stopAction.Button }
-            };
-            return (panel, Update);
-
-            void Update((int Start, int Stop, int Restart) availability)
-            {
-                startAction.Update(availability.Start);
-                stopAction.Update(availability.Stop);
-                restartAction.Update(availability.Restart);
-            }
-
-            (Button Button, Action<int> Update) ActionButton(
-                string label, string icon, string brush, Func<Task> execute,
-                Func<(int Start, int Stop, int Restart), int> countTargets)
-            {
-                var actionName = $"{label} {name}";
-                var button = Command(actionName, () => countTargets(readAvailability()) > 0 ? execute() : Task.CompletedTask);
-                button.Padding = new Thickness(TreeActionPadding);
+                var id = action.Id;
+                var button = Command(
+                    action.Label,
+                    () => service.ExecuteLifecycleAsync(subject, id, CancellationToken.None),
+                    hint: () => CatalogActionService.LifecycleHint(
+                        action with { Count = CatalogActionService.CountFor(ReadLifecycle(subject), id) },
+                        subject.IsEntry,
+                        subjectName
+                    )
+                );
+                var (icon, brush) = LifecycleResources(action.Appearance);
                 var glyph = InterfaceIcon.Create(icon);
                 glyph.Bind(ContentControl.ForegroundProperty, new DynamicResourceExtension(brush));
-                var countLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Classes = { "secondary" } };
+                var label = new CountedLabel(action.Label, action.Count);
                 button.Content = new StackPanel
                 {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = buttonSpacing,
-                    Children = { TreeActionIcon(glyph), countLabel }
+                    Orientation = Orientation.Horizontal, Spacing = 4, Children = { TreeActionIcon(glyph), label }
                 };
-                button.IsVisible = false;
-                Avalonia.Automation.AutomationProperties.SetName(button, actionName);
-                return (button, UpdateCount);
+                buttons.Add(id, (button, label));
+                panel.Children.Add(button);
+            }
 
-                void UpdateCount(int count)
+            var divider = separateFollowing ? CreateActionDivider() : null;
+            if (divider is not null)
+            {
+                panel.Children.Add(divider);
+            }
+
+            Refresh();
+            activeLifecycleUpdates.Add(Refresh);
+
+            void Refresh()
+            {
+                var hasVisibleActions = false;
+                foreach (var action in CatalogActionService.Describe(ReadLifecycle(subject), startLabel))
                 {
-                    button.IsVisible = count > 0;
-                    var number = count.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    if (countLabel.Text != number)
-                    {
-                        countLabel.Text = number;
-                        Avalonia.Automation.AutomationProperties.SetName(button, $"{actionName} ({number})");
-                    }
+                    var (button, label) = buttons[action.Id];
+                    button.IsVisible = action.Count > 0;
+                    hasVisibleActions |= button.IsVisible;
+                    label.SetCount(action.Count);
+                    Avalonia.Automation.AutomationProperties.SetName(button, action.CountLabel);
+                }
+
+                if (divider is not null)
+                {
+                    divider.IsVisible = hasVisibleActions;
                 }
             }
         }
 
-        static DockPanel CatalogRowLabel(Control icon, string name, Control status)
+        (StackPanel Panel, Action<LifecycleAvailability> Update) LifecycleActions(
+            string name,
+            string startLabel,
+            RuntimeManager runtime,
+            CatalogActionSubject subject)
+        {
+            const double buttonSpacing = 4;
+            var service = new CatalogActionService(runtime);
+            var panel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = buttonSpacing, VerticalAlignment = VerticalAlignment.Center
+            };
+            var buttons = new Dictionary<CatalogActionId, (Button Button, TextBlock Count)>();
+            foreach (var action in CatalogActionService.Describe(ReadLifecycle(subject), startLabel))
+            {
+                var id = action.Id;
+                var (icon, brush) = LifecycleResources(action.Appearance);
+                var glyph = InterfaceIcon.Create(icon);
+                glyph.Bind(ContentControl.ForegroundProperty, new DynamicResourceExtension(brush));
+                var count = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Classes = { "secondary" } };
+                var button = Command(
+                    $"{action.Label} {name}",
+                    () => service.ExecuteLifecycleAsync(subject, id, CancellationToken.None),
+                    hint: () => CatalogActionService.LifecycleHint(
+                        action with { Count = CatalogActionService.CountFor(ReadLifecycle(subject), id) },
+                        subject.IsEntry,
+                        name
+                    )
+                );
+                button.Padding = new Thickness(TreeActionPadding);
+                button.Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Spacing = buttonSpacing, Children = { TreeActionIcon(glyph), count }
+                };
+                buttons.Add(id, (button, count));
+                panel.Children.Add(button);
+            }
+
+            Update(service.DescribeLifecycle(subject));
+            return (panel, Update);
+
+            void Update(LifecycleAvailability counts)
+            {
+                foreach (var action in CatalogActionService.Describe(counts, startLabel))
+                {
+                    var (button, count) = buttons[action.Id];
+                    button.IsVisible = action.Count > 0;
+                    count.Text = action.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    Avalonia.Automation.AutomationProperties.SetName(
+                        button,
+                        FormattableString.Invariant($"{action.Label} {name} ({action.Count})")
+                    );
+                }
+            }
+        }
+
+        static TextBlock CatalogName(string name) => new()
+        {
+            Text = name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
+        };
+
+        static DockPanel CatalogRowLabel(Control icon, Control title, Control status)
         {
             const double iconSpacing = 8;
             var glyph = new Viewbox
@@ -682,7 +773,7 @@ internal sealed partial class DesktopApp
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = icon
             };
-            return new DockPanel { Children = { glyph, new CatalogRowSummary(new TextBlock { Text = name }, status) } };
+            return new DockPanel { Children = { glyph, new CatalogRowSummary(title, status) } };
         }
 
         static Button CatalogChoice(Control label, Action choose, string name)
@@ -721,9 +812,11 @@ internal sealed partial class DesktopApp
             }
 
             visibleStatuses.Clear();
-            activeCardUpdates.Clear();
+            activeLifecycleUpdates.Clear();
             visibleCounts.Clear();
             visibleRoot = null;
+            this._applyOverviewViewMode = null;
+            workspaceMinWidth = minimumWorkspaceWidth;
             details.Children.Clear();
             if (detailPage.Children.Count > 1)
             {
@@ -733,6 +826,7 @@ internal sealed partial class DesktopApp
 
         void ShowGroup(Group? group)
         {
+            const double tileSpacing = 10;
             Select(group is null ? null : ManagedApplications.SelectionKey(group), group?.Id);
             if (group is not null)
             {
@@ -741,7 +835,9 @@ internal sealed partial class DesktopApp
                     group.Id,
                     CatalogIds.Local(group.Id),
                     "group ID",
-                    $"Local group ID {CatalogIds.Local(group.Id)}."
+                    $"Local group ID {CatalogIds.Local(group.Id)}. Copy it to get the full ID for automation.",
+                    group.GroupBehavior?.GroupId,
+                    openUrl: null
                 );
                 var counter = Counter(group.Id);
                 counter.VerticalAlignment = VerticalAlignment.Center;
@@ -767,7 +863,7 @@ internal sealed partial class DesktopApp
                     );
                     ToolTip.SetTip(
                         sourceLine,
-                        source.Namespace is { } tipNamespace ? $"{source.Path}  {tipNamespace}" : source.Path
+                        source.Namespace is { } tipNamespace ? $"{source.Path}\nNamespace: {tipNamespace}" : source.Path
                     );
                     properties.Children.Add(sourceLine);
                     details.Children.Add(properties);
@@ -788,7 +884,7 @@ internal sealed partial class DesktopApp
             details.Children.Add(GroupActions(group));
 
             var overview = new StackPanel { Spacing = 13 };
-            var apps = new WrapPanel { ItemSpacing = 10, LineSpacing = 10 };
+            var apps = new List<OverviewItem>();
             var (groupRows, appRows) = ChildrenWithPrefixes(group?.Id);
             foreach (var ((entry, target), prefix) in appRows)
             {
@@ -799,7 +895,7 @@ internal sealed partial class DesktopApp
                 );
                 var title = new Button();
                 Avalonia.Automation.AutomationProperties.SetName(title, target.Name ?? CatalogIds.Local(target.Id));
-                DesktopApp.SetCommandHint(title, $"Show details for {target.Name ?? CatalogIds.Local(target.Id)}.");
+                DesktopApp.SetCommandHint(title, $"Open controls and output for {target.Name ?? CatalogIds.Local(target.Id)}.");
                 title.Click += (_, _) =>
                 {
                     RevealGroup(entry.GroupBehavior?.GroupId);
@@ -816,129 +912,102 @@ internal sealed partial class DesktopApp
                     updateGlyph = StatusGlyphUpdater(glyph, status);
                 }
 
+                var gridBrowser = AppUrlButton(entry, target);
+                var tileBrowser = AppUrlButton(entry, target);
                 visibleStatuses.Add(entry.Id, UpdateStatus);
                 UpdateStatus(applications!.ReadRuntime(entry.Id));
 
                 void UpdateStatus(RunSnapshot? snapshot)
                 {
+                    SetAppUrlVisibility(gridBrowser, snapshot);
+                    SetAppUrlVisibility(tileBrowser, snapshot);
                     var glyph = ShowStatus(status, snapshot, target.RunApplication, owner?.Runtime);
                     if (updateGlyph is not null)
                     {
                         updateGlyph(glyph);
                         var name = target.Name ?? CatalogIds.Local(target.Id);
                         Avalonia.Automation.AutomationProperties.SetName(title, $"{name}, {status.Text}");
-                        DesktopApp.SetCommandHint(title, $"Show details for {name}. {StatusHint(status, snapshot, false)}");
+                        DesktopApp.SetCommandHint(
+                            title,
+                            $"Open controls and output for {name}. {StatusHint(status, snapshot, false)}"
+                        );
                     }
                 }
 
                 Control? commands = null;
                 if (owner?.Runtime is { } runtime)
                 {
-                    var current = runtime.Get(entry.Id);
-                    var toggle = new Button { Classes = { "command" } };
-                    var browser = new HyperlinkButton { Content = InterfaceIcon.Label("Link", "Open URL"), IsVisible = false };
-                    Avalonia.Automation.AutomationProperties.SetName(browser, "Open URL");
-                    var hasUrl = Uri.TryCreate(target.Url, UriKind.Absolute, out var url) &&
-                                 (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps);
-                    if (hasUrl && url is not null)
-                    {
-                        browser.NavigateUri = url;
-                        DesktopApp.SetCommandHint(browser, $"Open {url.AbsoluteUri} in your browser.");
-                    }
-
-                    var busy = false;
-                    Update(current);
-                    // Card updates are scoped to the selected overview.
-                    activeCardUpdates.Add(entry.Id, Update);
-                    toggle.Click += async (_, _) =>
-                    {
-                        if (busy || runtime.Get(entry.Id) is not { } snapshot)
-                        {
-                            return;
-                        }
-
-                        busy = true;
-                        Update(snapshot);
-                        try
-                        {
-                            if (snapshot.CanStop)
-                            {
-                                await runtime.StopAsync(entry.Id);
-                            }
-                            else if (snapshot.CanStart)
-                            {
-                                await runtime.StartAsync(entry.Id);
-                            }
-                        }
-                        finally
-                        {
-                            busy = false;
-                            Update(runtime.Get(entry.Id));
-                        }
-                    };
-                    commands = new StackPanel
-                    {
-                        Orientation = Orientation.Horizontal, Spacing = 7, Children = { toggle, browser }
-                    };
-
-                    void Update(RunSnapshot? snapshot)
-                    {
-                        var stopping = snapshot?.CanStop == true || snapshot?.State == ProcessState.Stopping;
-                        var action = stopping ? "Stop" : target.RunApplication ? "Start" : "Run";
-                        if (Avalonia.Automation.AutomationProperties.GetName(toggle) != action)
-                        {
-                            InterfaceIcon.SetButtonLabel(toggle, stopping ? InterfaceIcon.StopAction : "Play", action);
-                        }
-
-                        toggle.IsEnabled = !busy && (snapshot?.CanStart == true || snapshot?.CanStop == true);
-                        DesktopApp.SetCommandHint(
-                            toggle,
-                            busy ? "Command in progress." :
-                            toggle.IsEnabled ? $"{action} {target.Name ?? CatalogIds.Local(target.Id)}." :
-                            snapshot?.StatusHint ?? "This entry is unavailable."
-                        );
-                        browser.IsVisible = hasUrl && snapshot?.CanOpenUrl == true;
-                    }
+                    var cardActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+                    AddHeaderLifecycle(
+                        cardActions,
+                        runtime,
+                        CatalogActionSubject.Entry(entry.Id),
+                        target.RunApplication ? "Start" : "Run",
+                        target.Name ?? CatalogIds.Local(target.Id)
+                    );
+                    commands = cardActions;
                 }
 
-                apps.Children.Add(
-                    Card(
+                apps.Add(
+                    CreateOverviewItem(
                         title,
                         label,
                         cardStatus,
                         prefix,
                         $"More actions for {target.Name ?? CatalogIds.Local(target.Id)}",
-                        () => EntryMenu(entry, target, true),
-                        commands
+                        EntryMenuActions(entry, target),
+                        commands,
+                        gridBrowser,
+                        tileBrowser,
+                        registerRefresh: activeLifecycleUpdates.Add
                     )
                 );
             }
 
-            var groups = new WrapPanel { ItemSpacing = 10, LineSpacing = 10 };
+            var groups = new List<OverviewItem>();
             foreach (var (child, prefix) in groupRows)
             {
                 var title = new Button();
                 var groupTitle = GroupTitle(child);
                 var label = InterfaceIcon.Label(GroupIcon(child), groupTitle, iconSize: CatalogItemIconSize);
-                Avalonia.Automation.AutomationProperties.SetName(title, groupTitle);
+                Avalonia.Automation.AutomationProperties.SetName(title, groupTitle.Caption);
                 DesktopApp.SetCommandHint(title, $"Show the applications and groups in {child.Name}.");
                 title.Click += (_, _) =>
                 {
                     RevealGroup(child.Id);
                     ShowGroup(child);
                 };
-                groups.Children.Add(
-                    Card(title, label, Counter(child.Id), prefix, $"More actions for {child.Name}", () => GroupMenu(child))
+                StackPanel? groupCommands = null;
+                if (owner?.Runtime is { } runtime)
+                {
+                    groupCommands = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+                    AddHeaderLifecycle(groupCommands, runtime, CatalogActionSubject.Folder(child.Id), "Start", child.Name);
+                }
+
+                groups.Add(
+                    CreateOverviewItem(
+                        title,
+                        label,
+                        Counter(child.Id),
+                        prefix,
+                        $"More actions for {child.Name}",
+                        GroupMenuActions(child),
+                        commands: groupCommands,
+                        registerRefresh: activeLifecycleUpdates.Add
+                    )
                 );
             }
 
-            AddCards("Applications", apps);
-            AddCards("Groups", groups);
-            if (overview.Children.Count == 0)
+            if (apps.Count == 0 && groups.Count == 0)
             {
                 overview.Children.Add(
                     new Border { Classes = { "card" }, Child = DesktopApp.Text("No applications or groups here yet.") }
                 );
+            }
+            else
+            {
+                this._applyOverviewViewMode = ApplyViewMode;
+                ApplyViewMode(this._preferences.OverviewViewMode);
             }
 
             var scroll = new ScrollViewer { Content = overview };
@@ -957,13 +1026,45 @@ internal sealed partial class DesktopApp
                 return counter;
             }
 
-            void AddCards(string heading, WrapPanel cards)
+            void ApplyViewMode(string mode)
             {
-                if (cards.Children.Count > 0)
+                // Release the items from their current panels before attaching them to the new layout.
+                foreach (var panel in overview.Children.OfType<Panel>())
                 {
-                    overview.Children.Add(new TextBlock { Text = heading, Classes = { "section-title" } });
-                    overview.Children.Add(cards);
+                    panel.Children.Clear();
                 }
+
+                overview.Children.Clear();
+                workspaceMinWidth = mode == OverviewViewModes.Grid ? minimumGridWorkspaceWidth : minimumWorkspaceWidth;
+                if (mode == OverviewViewModes.Grid)
+                {
+                    var grid = OverviewItem.CreateOverviewGrid();
+                    OverviewItem.AddGridSection(grid, "Applications", apps);
+                    OverviewItem.AddGridSection(grid, "Groups", groups);
+                    overview.Children.Add(grid);
+                    return;
+                }
+
+                AddTileSection("Applications", apps);
+                AddTileSection("Groups", groups);
+            }
+
+            void AddTileSection(string heading, List<OverviewItem> items)
+            {
+                if (items.Count == 0)
+                {
+                    return;
+                }
+
+                overview.Children.Add(new TextBlock { Text = heading, Classes = { "section-title" } });
+                var panel = new WrapPanel { ItemSpacing = tileSpacing, LineSpacing = tileSpacing };
+                foreach (var item in items)
+                {
+                    item.ApplyTileLayout();
+                    panel.Children.Add(item);
+                }
+
+                overview.Children.Add(panel);
             }
         }
 
@@ -979,55 +1080,69 @@ internal sealed partial class DesktopApp
         }
 
         ContextMenu GroupMenu(Group? group)
+            => CreateCatalogMenu(GroupMenuActions(group), isGridOverflow: false, registerRefresh: refreshFolderActions.Add);
+
+        IReadOnlyList<CatalogAction> GroupMenuActions(Group? group)
+            => CatalogActionService.GroupMenuActions(group, store, owner?.Runtime, ExecuteCatalogActionAsync, ReadLifecycle);
+
+        Task ExecuteCatalogActionAsync(CatalogActionSubject subject, CatalogActionId id)
+            => CatalogActionService.ExecuteAsync(
+                store,
+                owner?.Runtime,
+                subject,
+                id,
+                new(
+                    CreateAsync,
+                    RegisterGroupFileAsync,
+                    EditAsync,
+                    ChangeLinkedGroupAsync,
+                    DeleteEntryAsync,
+                    DeleteGroupAsync,
+                    draft => EditLinkAsync(draft, null),
+                    ChangeCatalogAsync,
+                    ChooseDestinationAsync,
+                    OpenCatalogUrlAsync
+                ),
+                CancellationToken.None
+            );
+
+        Task OpenCatalogUrlAsync(CatalogActionSubject subject)
+            => subject is { IsEntry: true, Id: { } id } && store is not null && owner?.Runtime is { } manager
+                ? new CatalogActionService(manager).OpenUrlAsync(
+                    store,
+                    id,
+                    window.Launcher.LaunchUriAsync,
+                    CancellationToken.None
+                )
+                : Task.CompletedTask;
+
+        async Task DeleteEntryAsync(string entryId)
         {
-            var menu = new ContextMenu();
-            if (group is not null && owner?.Runtime is { } runtime)
+            if (store is not null && owner?.Runtime is { } runtime && await CheckGroupSourceAsync(entryId))
             {
-                menu.Items.Add(MenuAction("Start group", "Play", () => runtime.StartFolderAsync(group.Id)));
-                menu.Items.Add(MenuAction("Stop group", InterfaceIcon.StopAction, () => runtime.StopFolderAsync(group.Id)));
-                menu.Items.Add(MenuAction("Restart active", "Refresh", () => runtime.RestartActiveAsync(group.Id)));
-                menu.Items.Add(new Separator());
-            }
-
-            var groupId = group?.Id;
-            menu.Items.Add(MenuAction(createApplicationLabel, "Add", () => CreateAsync(CreationKind.Application, groupId)));
-            menu.Items.Add(MenuAction(createGroupLabel, "Add", () => CreateAsync(CreationKind.Group, groupId)));
-            var addLink = MenuAction(addLinkLabel, "Link", () => CreateAsync(CreationKind.Link, groupId));
-            addLink.IsEnabled = FindLinkTarget(groupId) is not null;
-            menu.Items.Add(addLink);
-            menu.Items.Add(new Separator());
-
-            if (group is null)
-            {
-                menu.Items.Add(
-                    GroupFileMenuAction(
-                        createGroupFileLabel,
-                        "GroupFileAdd",
-                        () => RegisterGroupFileAsync(true),
-                        createGroupFileHint
+                var service = new CatalogActionService(runtime);
+                var entry = store.Current.Applications.FirstOrDefault(item
+                    => StringComparer.OrdinalIgnoreCase.Equals(item.Id, entryId)
+                );
+                await ChangeCatalogAsync(() => service.DeleteEntryAsync(
+                        store,
+                        entryId,
+                        message => this._shell!.ShowPromptAsync(
+                            "Delete definition",
+                            DesktopApp.Text(message),
+                            "Delete",
+                            actionHint: entry is null
+                                ? message
+                                :
+                                entry.TargetId is not null
+                                    ?
+                                    $"Delete link {CatalogIds.Local(entry.Id)} from the catalog. Its target app is kept."
+                                    : $"Delete {entry.Name ?? CatalogIds.Local(entry.Id)} and every catalog link to it."
+                        ),
+                        CancellationToken.None
                     )
                 );
-                menu.Items.Add(
-                    GroupFileMenuAction(
-                        linkGroupFileLabel,
-                        "GroupFileLink",
-                        () => RegisterGroupFileAsync(false),
-                        linkGroupFileHint
-                    )
-                );
-                return menu;
             }
-
-            menu.Items.Add(MenuAction("Edit group", "Edit", () => EditGroupAsync(group, group.Id)));
-            if (store?.GetGroupFile(group.Id) is { } source && source.RootId == group.Id)
-            {
-                menu.Items.Add(
-                    GroupFileMenuAction("Reload", "Refresh", () => ChangeLinkedGroupAsync(source, true), reloadGroupFileHint)
-                );
-            }
-
-            menu.Items.Add(MenuAction(deleteGroupLabel, "Trash", () => DeleteGroupAsync(group), danger: true));
-            return menu;
         }
 
         async Task DeleteGroupAsync(Group group)
@@ -1044,121 +1159,59 @@ internal sealed partial class DesktopApp
                 return;
             }
 
-            var message = linkedRoot is null
-                ? $"Delete {group.Name} and all its contents? Apps being deleted will stop."
-                : $"Remove {group.Name} and all its contents from this catalog? Its apps will stop. The file will stay on disk.\n{linkedRoot.Path}";
-            if (await this._shell!.ShowPromptAsync(deleteGroupLabel, DesktopApp.Text(message), "Delete"))
+            if (store is not null)
             {
-                await ChangeCatalogAsync(() => runtime.DeleteGroupAsync(group.Id));
+                var service = new CatalogActionService(runtime);
+                await ChangeCatalogAsync(() => service.DeleteGroupAsync(
+                        store,
+                        group.Id,
+                        message => this._shell!.ShowPromptAsync(
+                            deleteGroupLabel,
+                            DesktopApp.Text(message),
+                            "Delete",
+                            actionHint: $"Stop affected apps and remove {group.Name} and its contents." +
+                                        (linkedRoot is null ? "" : " The group file stays on disk.")
+                        ),
+                        CancellationToken.None
+                    )
+                );
             }
         }
 
-        ContextMenu EntryMenu(Entry entry, Entry target, bool lifecycle)
-        {
-            var isLink = entry.TargetId is not null;
-            var menu = new ContextMenu();
-            if (lifecycle && owner?.Runtime is { } runtime)
-            {
-                menu.Items.Add(
-                    MenuAction(
-                        target.RunApplication ? "Start" : "Run",
-                        "Play",
-                        () => runtime.StartAsync(entry.Id),
-                        () => runtime.Get(entry.Id)?.CanStart == true ? null : "This application cannot start now."
-                    )
-                );
-                menu.Items.Add(
-                    MenuAction(
-                        "Stop",
-                        InterfaceIcon.StopAction,
-                        () => runtime.StopAsync(entry.Id),
-                        () => runtime.Get(entry.Id)?.CanStop == true ? null : "There is no active work to stop."
-                    )
-                );
-                menu.Items.Add(
-                    MenuAction(
-                        "Restart",
-                        "Refresh",
-                        () => runtime.RestartAsync(entry.Id),
-                        () => runtime.Get(entry.Id)?.CanRestart == true ? null : "This application cannot restart now."
-                    )
-                );
-                menu.Items.Add(new Separator());
-                menu.Items.Add(
-                    MenuAction(
-                        isLink ? "Edit link" : "Edit application",
-                        "Edit",
-                        () => isLink ? EditLinkAsync(entry, entry.Id) : EditApplicationAsync(entry, entry.Id)
-                    )
-                );
-            }
-
-            if (!isLink)
-            {
-                menu.Items.Add(
-                    MenuAction(
-                        "Create link",
-                        "Link",
-                        () => EditLinkAsync(
-                            new(Guid.NewGuid().ToString("N"), null, entry.Id, new(entry.GroupBehavior?.GroupId), []),
-                            null
-                        )
-                    )
-                );
-            }
-
-            menu.Items.Add(
-                MenuAction(
-                    isLink ? "Copy link" : "Copy application",
-                    "Copy",
-                    () => ChangeCatalogAsync(() => store!.CopyEntryAsync(entry.Id, entry.GroupBehavior?.GroupId))
-                )
+        ContextMenu EntryMenu(Entry entry, Entry target)
+            => CreateCatalogMenu(
+                EntryMenuActions(entry, target),
+                isGridOverflow: false,
+                registerRefresh: refreshFolderActions.Add
             );
-            menu.Items.Add(MenuAction("Copy to group…", "Copy", () => CopyToGroupAsync(entry)));
-            menu.Items.Add(
-                MenuAction(
-                    isLink ? "Delete link" : "Delete application",
-                    "Trash",
-                    async () =>
-                    {
-                        if (!await CheckGroupSourceAsync(entry.Id))
-                        {
-                            return;
-                        }
 
-                        var description = isLink
-                            ? $"Delete link {CatalogIds.Local(entry.Id)}? Its target is kept."
-                            : $"Delete {entry.Name}? Links to this application will also be removed.";
-                        if (await this._shell!.ShowPromptAsync(
-                                "Delete definition",
-                                DesktopApp.Text(description),
-                                "Delete",
-                                actionHint: description
-                            ) && owner?.Runtime is { } runtime)
-                        {
-                            await ChangeCatalogAsync(() => runtime.DeleteEntryAsync(entry.Id));
-                        }
-                    },
-                    () => owner?.Runtime is not { } manager ? "The manager is unavailable." :
-                        isLink || manager.Get(entry.Id)?.CanStart == true ? null : "Stop the application before deleting it.",
-                    danger: true
-                )
+        IReadOnlyList<CatalogAction> EntryMenuActions(Entry entry, Entry target)
+            => CatalogActionService.EntryMenuActions(
+                entry,
+                target,
+                store,
+                owner?.Runtime,
+                ExecuteCatalogActionAsync,
+                rootName,
+                ReadLifecycle
             );
-            return menu;
-        }
 
         void ShowDetails(Entry entry, Entry target)
         {
             Select(ManagedApplications.SelectionKey(entry), entry.Id);
             var isLink = entry.TargetId is not null;
+            var runtime = owner?.Runtime;
+            var output = runtime is null ? null : new RuntimeOutputPanel(runtime, entry.Id, target);
             var titleRow = DetailTitleRow(
                 target.Name ?? CatalogIds.Local(target.Id),
                 entry.Id,
                 isLink ? $"{CatalogIds.Local(entry.Id)} > {CatalogIds.Local(target.Id)}" : CatalogIds.Local(entry.Id),
                 isLink ? "link ID" : "application ID",
                 isLink
-                    ? $"Link ID {CatalogIds.Local(entry.Id)} points to application ID {CatalogIds.Local(target.Id)}."
-                    : $"Local application ID {CatalogIds.Local(entry.Id)}."
+                    ? $"Link ID {CatalogIds.Local(entry.Id)} points to application ID {CatalogIds.Local(target.Id)}. Copy the link ID to reference this shortcut."
+                    : $"Local application ID {CatalogIds.Local(entry.Id)}. Copy it to get the full ID for automation.",
+                entry.GroupBehavior?.GroupId,
+                output?.OpenUrlButton
             );
             var actions = new StackPanel
             {
@@ -1180,50 +1233,16 @@ internal sealed partial class DesktopApp
                 details.Children.Add(note);
             }
 
-            if (owner?.Runtime is { } runtime)
+            if (runtime is not null && output is not null)
             {
-                var lifecycle = new Button[]
-                {
-                    DesktopApp.Command(
-                        target.RunApplication ? "Start" : "Run",
-                        async () => await runtime.StartAsync(entry.Id),
-                        () => runtime.Get(entry.Id) is { } state
-                            ? state.CanStart ? null : "This application already has work in progress."
-                            : "This entry is unavailable.",
-                        hint:
-                        () => $"{(target.RunApplication ? "Start" : "Run")} {target.Name ?? CatalogIds.Local(target.Id)}."
-                    ),
-                    DesktopApp.Command(
-                        "Stop",
-                        () => runtime.StopAsync(entry.Id),
-                        () => runtime.Get(entry.Id) is { } state
-                            ? state.CanStop ? null :
-                            state.State == ProcessState.Stopping ? "Stop is already in progress." :
-                            "There is no active work to stop."
-                            : "This entry is unavailable.",
-                        hint: () => $"Stop active work for {target.Name ?? CatalogIds.Local(target.Id)}."
-                    ),
-                    DesktopApp.Command(
-                        "Restart",
-                        async () => await runtime.RestartAsync(entry.Id),
-                        () => runtime.Get(entry.Id) is { } state
-                            ? state.CanRestart ? null :
-                            state.IsScheduled ? "Wait for pending work to finish before restarting." :
-                            "Stop is still in progress."
-                            : "This entry is unavailable.",
-                        hint: () => $"Stop and restart {target.Name ?? CatalogIds.Local(target.Id)}."
-                    )
-                };
-                lifecycle[0].Classes.Add("accent");
-                InterfaceIcon.SetButtonLabel(lifecycle[0], "Play", target.RunApplication ? "Start" : "Run", onAccent: true);
-                InterfaceIcon.SetButtonLabel(lifecycle[1], InterfaceIcon.StopAction, "Stop");
-                InterfaceIcon.SetButtonLabel(lifecycle[2], "Refresh", "Restart");
-                foreach (var button in lifecycle)
-                {
-                    actions.Children.Add(button);
-                }
+                AddHeaderLifecycle(
+                    actions,
+                    runtime,
+                    CatalogActionSubject.Entry(entry.Id),
+                    target.RunApplication ? "Start" : "Run",
+                    target.Name ?? CatalogIds.Local(target.Id)
+                );
 
-                var output = new RuntimeOutputPanel(runtime, entry.Id, target);
                 Grid.SetColumn(output.StatusBadge, 1);
                 titleRow.Children.Add(output.StatusBadge);
                 Grid.SetRow(output, 1);
@@ -1233,14 +1252,22 @@ internal sealed partial class DesktopApp
             var editLabel = isLink ? "Edit link" : "Edit application";
             var edit = DesktopApp.Command(
                 editLabel,
-                () => isLink ? EditLinkAsync(entry, entry.Id) : EditApplicationAsync(entry, entry.Id),
-                hint: ()
-                    => $"Open the {(isLink ? "link" : "application")} editor for {target.Name ?? CatalogIds.Local(target.Id)}."
+                () => EditAsync(CatalogActionSubject.Entry(entry.Id)),
+                hint: () => isLink
+                    ? $"Edit the shortcut to {target.Name ?? CatalogIds.Local(target.Id)}. You can change its target or where it appears in the catalog."
+                    : $"Edit how {target.Name ?? CatalogIds.Local(target.Id)} starts and stops, which scripts it runs, and what output it watches."
             );
             InterfaceIcon.SetButtonLabel(edit, "Edit", editLabel);
             actions.Children.Add(edit);
             actions.Children.Add(
-                MenuButton($"More actions for {target.Name ?? CatalogIds.Local(target.Id)}", EntryMenu(entry, target, false))
+                MenuButton(
+                    $"More actions for {target.Name ?? CatalogIds.Local(target.Id)}",
+                    CreateCatalogMenu(
+                        EntryMenuActions(entry, target),
+                        isGridOverflow: false,
+                        registerRefresh: activeLifecycleUpdates.Add
+                    )
+                )
             );
             foreach (var action in actions.Children)
             {
@@ -1248,20 +1275,51 @@ internal sealed partial class DesktopApp
             }
         }
 
-        Grid DetailTitleRow(string name, string id, string displayId, string idLabel, string identityHint)
+        Grid DetailTitleRow(
+            string name,
+            string id,
+            string displayId,
+            string idLabel,
+            string identityHint,
+            string? parentGroupId,
+            Control? openUrl)
         {
             var title = PageTitle(name);
             title.TextWrapping = TextWrapping.NoWrap;
             title.TextTrimming = TextTrimming.CharacterEllipsis;
             ToolTip.SetTip(title, title.Text);
             title.VerticalAlignment = VerticalAlignment.Center;
+            var heading = WithAppUrl(title, openUrl);
+            if (parentGroupId is not null &&
+                catalog?.Groups.FirstOrDefault(group => StringComparer.OrdinalIgnoreCase.Equals(group.Id, parentGroupId)) is { } parent)
+            {
+                const string folderUpIcon = "FolderUp";
+                var folderUp = new Button
+                {
+                    Content = InterfaceIcon.Create(folderUpIcon),
+                    Classes = { "command" },
+                    Padding = new Thickness(4),
+                    Margin = new Thickness(0, 0, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Avalonia.Automation.AutomationProperties.SetName(folderUp, "Go to parent group");
+                DesktopApp.SetCommandHint(folderUp, $"Go to parent group {parent.Name}.");
+                folderUp.Click += (_, _) =>
+                {
+                    RevealGroup(parent.Id);
+                    ShowGroup(parent);
+                };
+                DockPanel.SetDock(folderUp, Dock.Left);
+                heading = new DockPanel { Children = { folderUp, heading } };
+            }
+
             var titleRow = new Grid
             {
                 ColumnDefinitions = new("*,Auto,Auto,Auto"),
                 ColumnSpacing = 8,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Center,
-                Children = { title }
+                Children = { heading }
             };
             var identity = DesktopApp.Text(displayId);
             identity.FontSize = 12;
@@ -1276,32 +1334,68 @@ internal sealed partial class DesktopApp
             );
             Grid.SetColumn(identity, 2);
             titleRow.Children.Add(identity);
-            var copyId = ClipboardButton.Create($"Copy {idLabel}", $"Copy the {idLabel} for automation.", () => id);
+            var copyId = ClipboardButton.Create($"Copy {idLabel}", $"Copy the full {idLabel} for use in automation.", () => id);
             Grid.SetColumn(copyId, 3);
             titleRow.Children.Add(copyId);
             return titleRow;
+        }
+
+        HyperlinkButton? AppUrlButton(Entry entry, Entry target)
+        {
+            if (CatalogActionService.ResolveOpenUrl(target) is not { } url)
+            {
+                return null;
+            }
+
+            var browser = CreateAppUrlButton();
+            DesktopApp.SetCommandHint(browser, $"Open {url.AbsoluteUri} in your browser.");
+            browser.Click += async (_, args) =>
+            {
+                // The tree and tile headings also handle clicks to navigate to details.
+                args.Handled = true;
+                await ExecuteCatalogActionAsync(CatalogActionSubject.Entry(entry.Id), CatalogActionId.OpenUrl);
+            };
+            return browser;
+        }
+
+        static void SetAppUrlVisibility(HyperlinkButton? browser, RunSnapshot? snapshot)
+        {
+            if (browser is not null)
+            {
+                browser.IsVisible = snapshot?.CanOpenUrl == true;
+            }
         }
 
         WrapPanel GroupActions(Group? group)
         {
             var groupId = group?.Id;
             var actions = new WrapPanel { ItemSpacing = 7, LineSpacing = 7 };
-            AddCreateButton(createApplicationLabel, CreationKind.Application);
-            AddCreateButton(createGroupLabel, CreationKind.Group);
-            AddCreateButton(addLinkLabel, CreationKind.Link);
+            if (owner?.Runtime is { } runtime)
+            {
+                AddHeaderLifecycle(
+                    actions,
+                    runtime,
+                    CatalogActionSubject.Folder(groupId),
+                    "Start",
+                    group?.Name ?? rootName,
+                    separateFollowing: true
+                );
+            }
+
+            CatalogActionGroup? previousGroup = null;
+            foreach (var action in GroupMenuActions(group).Where(static action => action.Group != CatalogActionGroup.Lifecycle))
+            {
+                if (previousGroup.HasValue && previousGroup.Value != action.Group)
+                {
+                    actions.Children.Add(CreateActionDivider());
+                }
+
+                previousGroup = action.Group;
+                AddCatalogButton(action);
+            }
+
             if (group is null && store is not null)
             {
-                actions.Children.Add(
-                    GroupFileCommand(
-                        createGroupFileLabel,
-                        "GroupFileAdd",
-                        () => RegisterGroupFileAsync(true),
-                        createGroupFileHint
-                    )
-                );
-                actions.Children.Add(
-                    GroupFileCommand(linkGroupFileLabel, "GroupFileLink", () => RegisterGroupFileAsync(false), linkGroupFileHint)
-                );
                 foreach (var failed in store.GroupFiles.Where(static file => file.Error is not null))
                 {
                     actions.Children.Add(DesktopApp.Text($"{failed.Path}: {failed.Error}"));
@@ -1309,7 +1403,7 @@ internal sealed partial class DesktopApp
                         GroupFileCommand(
                             "Reload",
                             "Refresh",
-                            () => ChangeLinkedGroupAsync(failed, true),
+                            () => ChangeLinkedGroupAsync(failed, CatalogActionId.ReloadGroupFile),
                             "Try loading the group file again after fixing the error."
                         )
                     );
@@ -1317,134 +1411,68 @@ internal sealed partial class DesktopApp
                         GroupFileCommand(
                             "Unlink",
                             "Link",
-                            () => ChangeLinkedGroupAsync(failed, false),
+                            () => ChangeLinkedGroupAsync(failed, CatalogActionId.UnlinkGroupFile),
                             "Remove the failed reference from the catalog and keep the file on disk."
                         )
                     );
                 }
             }
 
-            if (owner?.Runtime is { } runtime)
-            {
-                AddLifecycleCommand(
-                    "Play",
-                    groupId is null ? "Start all" : "Start group",
-                    async () => await runtime.StartFolderAsync(groupId)
-                );
-                AddLifecycleCommand(InterfaceIcon.StopAction, groupId is null ? "Stop all" : "Stop group", () => runtime.StopFolderAsync(groupId));
-                AddLifecycleCommand("Refresh", "Restart active", async () => await runtime.RestartActiveAsync(groupId));
-            }
-
-            if (group is not null && store?.GetGroupFile(group.Id) is { } linked && linked.RootId == group.Id)
-            {
-                actions.Children.Add(
-                    GroupFileCommand(
-                        "Edit group",
-                        "Edit",
-                        () => EditGroupAsync(group, group.Id),
-                        "Edit the group name, options, and preparation steps in the linked file."
-                    )
-                );
-                actions.Children.Add(
-                    GroupFileCommand("Reload", "Refresh", () => ChangeLinkedGroupAsync(linked, true), reloadGroupFileHint)
-                );
-            }
-            else if (group is not null)
-            {
-                var edit = DesktopApp.Command(
-                    "Edit group",
-                    () => EditGroupAsync(group, group.Id),
-                    hint: () => $"Open the group editor for {group.Name}."
-                );
-                InterfaceIcon.SetButtonLabel(edit, "Edit", "Edit group");
-                actions.Children.Add(edit);
-            }
-
-            if (group is not null)
-            {
-                var delete = DesktopApp.Command(
-                    deleteGroupLabel,
-                    () => DeleteGroupAsync(group),
-                    hint: () => $"Stop apps being deleted and remove {group.Name} and all its contents from the catalog."
-                );
-                delete.Classes.Add("danger");
-                InterfaceIcon.SetButtonLabel(delete, "Trash", deleteGroupLabel);
-                actions.Children.Add(delete);
-            }
-
             return actions;
 
-            void AddLifecycleCommand(string icon, string label, Func<Task> execute)
-            {
-                var button = DesktopApp.Command(label, execute, hint: () => $"{label} in {group?.Name ?? rootName}.");
-                InterfaceIcon.SetButtonLabel(button, icon, label);
-                actions.Children.Add(button);
-            }
-
-            void AddCreateButton(string label, CreationKind kind)
+            void AddCatalogButton(CatalogAction action)
             {
                 var button = new Button
                 {
-                    IsEnabled = store is not null && (kind != CreationKind.Link || FindLinkTarget(groupId) is not null),
-                    Classes = { "command" }
+                    IsEnabled = store is not null && (action.Unavailable?.Invoke() is null), Classes = { "command" }
                 };
-                button.Classes.Set("accent", kind == CreationKind.Application);
+                button.Classes.Set("accent", action.Id == CatalogActionId.CreateApplication);
+                button.Classes.Set("danger", action.Danger);
                 InterfaceIcon.SetButtonLabel(
                     button,
-                    kind == CreationKind.Link ? "Link" : "Add",
-                    label,
-                    onAccent: kind == CreationKind.Application
+                    CatalogActionIcon(action.Id),
+                    action.Label,
+                    onAccent: action.Id == CatalogActionId.CreateApplication
                 );
                 DesktopApp.SetCommandHint(
                     button,
-                    button.IsEnabled ? $"{label} in {group?.Name ?? rootName}." :
-                    store is null ? "The catalog is unavailable." : "Create an application before adding a link."
+                    button.IsEnabled ? action.Hint ?? $"{action.Label} in {group?.Name ?? rootName}." :
+                    store is null ? "The catalog is unavailable." : "Create an app in this catalog file first."
                 );
 
                 actions.Children.Add(button);
-                button.Click += async (_, _) => await CreateAsync(kind, groupId);
+                button.Click += async (_, _) =>
+                {
+                    if (action.Unavailable?.Invoke() is null)
+                    {
+                        await action.Execute();
+                    }
+                };
             }
         }
 
-        Entry? FindLinkTarget(string? groupId) => store?.Current.Applications.FirstOrDefault(entry
-            => entry.TargetId is null && store.GetGroupFile(entry.Id)?.Path == store.GetGroupFile(groupId)?.Path
-        );
+        Task EditAsync(CatalogActionSubject subject)
+            => store is null
+                ? Task.CompletedTask
+                : CatalogActionService.EditAsync(
+                    store,
+                    subject,
+                    group => EditGroupAsync(group, group.Id),
+                    app => EditApplicationAsync(app, app.Id),
+                    link => EditLinkAsync(link, link.Id)
+                );
 
-        async Task CreateAsync(CreationKind kind, string? groupId)
-        {
-            if (store is null)
-            {
-                return;
-            }
-
-            var id = Guid.NewGuid().ToString("N");
-#pragma warning disable CS8524 // The dashboard passes only defined creation kinds.
-            await (kind switch
-            {
-                CreationKind.Group => EditGroupAsync(new(id, "", new(groupId), []), null),
-                CreationKind.Link => FindLinkTarget(groupId) is { } target
-                    ? EditLinkAsync(new(id, null, target.Id, new(groupId), []), null)
-                    : Task.CompletedTask,
-                CreationKind.Application => EditApplicationAsync(
-                    new(
-                        id,
-                        "",
-                        null,
-                        new(groupId),
-                        [],
-                        LaunchStep: new(
-                            "launch",
-                            "Launch",
-                            null,
-                            [],
-                            store.GetGroupFile(groupId) is null ? null : CatalogStore.ConfigDirectoryToken
-                        )
-                    ),
-                    null
-                )
-            });
-#pragma warning restore CS8524
-        }
+        Task CreateAsync(CatalogActionId action, string? groupId)
+            => store is null
+                ? Task.CompletedTask
+                : CatalogActionService.CreateAsync(
+                    store,
+                    action,
+                    groupId,
+                    group => EditGroupAsync(group, null),
+                    app => EditApplicationAsync(app, null),
+                    link => EditLinkAsync(link, null)
+                );
 
         async Task ChangeCatalogAsync(Func<Task> change)
         {
@@ -1467,7 +1495,7 @@ internal sealed partial class DesktopApp
                     DesktopApp.Text(exception.Message),
                     "Close",
                     showCancel: false,
-                    actionHint: "Dismiss the catalog change error."
+                    actionHint: "Close the error and return to the catalog."
                 );
             }
         }
@@ -1507,7 +1535,7 @@ internal sealed partial class DesktopApp
                 },
                 source
             );
-            this.ShowPage(window, dialog);
+            this.ShowPage(dialog);
         }
 
         async Task EditApplicationAsync(Entry entry, string? originalId)
@@ -1535,7 +1563,7 @@ internal sealed partial class DesktopApp
                 store.GetGroupFile(ownerId) is null ? null : CatalogStore.ConfigDirectoryToken,
                 store.GetGroupFile(ownerId)?.Namespace
             );
-            this.ShowPage(window, dialog);
+            this.ShowPage(dialog);
         }
 
         async Task EditLinkAsync(Entry link, string? originalId)
@@ -1561,41 +1589,52 @@ internal sealed partial class DesktopApp
                 },
                 store.GetGroupFile(ownerId)?.Namespace
             );
-            this.ShowPage(window, dialog);
+            this.ShowPage(dialog);
         }
 
         string GroupIcon(Group group)
             => store?.GetGroupFile(group.Id)?.RootId == group.Id ? "LinkedFolder" : "Folder";
 
-        async Task CopyToGroupAsync(Entry entry)
+        async Task ChooseDestinationAsync(string entryId, CatalogActionId action)
         {
-            if (store is null)
+            var move = action == CatalogActionId.MoveToGroup;
+            if (store is null || (move && !await CheckGroupSourceAsync(entryId)))
             {
                 return;
             }
 
-            var groups = store.Current.Groups.Where(group => entry.TargetId is null ||
-                                                             store.GetGroupFile(group.Id)?.RegistrationId ==
-                                                             store.GetGroupFile(entry.TargetId)?.RegistrationId
+            await ChangeCatalogAsync(() => CatalogActionService.ExecuteDestinationAsync(
+                    store,
+                    entryId,
+                    action,
+                    rootName,
+                    ChooseAsync,
+                    CancellationToken.None
                 )
-                .ToArray();
-            var labels = groups.Select(group => $"{group.Name} ({CatalogIds.Local(group.Id)})").ToList();
-            var allowRoot = entry.TargetId is null || store.GetGroupFile(entry.TargetId) is null;
-            if (allowRoot)
-            {
-                labels.Insert(0, "All applications");
-            }
+            );
 
-            var choice = new ComboBox { ItemsSource = labels, SelectedIndex = 0 };
-            var body = new StackPanel
+            async Task<int?> ChooseAsync(IReadOnlyList<(string? Id, string Label)> destinations)
             {
-                Spacing = 8,
-                Children = { new FieldLabel(choice, "Destination group", "The group where the copy will appear."), choice }
-            };
-            if (await this._shell!.ShowPromptAsync("Copy to group", body, "Copy", () => choice.SelectedIndex >= 0))
-            {
-                var index = choice.SelectedIndex - (allowRoot ? 1 : 0);
-                await ChangeCatalogAsync(() => store.CopyEntryAsync(entry.Id, index < 0 ? null : groups[index].Id));
+                var choice = new ComboBox
+                {
+                    ItemsSource = destinations.Select(static destination => destination.Label).ToArray(),
+                    SelectedIndex = move ? -1 : 0
+                };
+                var hint = move
+                    ? "Choose where to move this item. The destination must be in the same catalog file."
+                    : "Choose the group where the new copy will appear.";
+                var body = new StackPanel
+                {
+                    Spacing = 8, Children = { new FieldLabel(choice, "Destination group", hint), choice }
+                };
+                var confirmed = await this._shell!.ShowPromptAsync(
+                    move ? "Move to group" : "Copy to group",
+                    body,
+                    move ? "Move" : "Copy",
+                    () => choice.SelectedIndex >= 0,
+                    actionHint: move ? "Move this item to the selected group." : "Create a separate copy in the selected group."
+                );
+                return confirmed ? choice.SelectedIndex : null;
             }
         }
 
@@ -1655,32 +1694,43 @@ internal sealed partial class DesktopApp
             if (owner?.Runtime is { } runtime && await this._shell!.ShowPromptAsync(
                     "Group file changed",
                     DesktopApp.Text(changed.Message),
-                    "Stop apps and reload"
+                    "Stop apps and reload",
+                    actionHint: "Stop affected apps and load the latest group definitions from disk."
                 ))
             {
                 await ChangeCatalogAsync(() => runtime.ReloadGroupFileAsync(changed.RegistrationId));
             }
         }
 
-        async Task ChangeLinkedGroupAsync(LinkedGroupFile source, bool reload)
+        async Task ChangeLinkedGroupAsync(LinkedGroupFile source, CatalogActionId action)
         {
-            if (owner?.Runtime is not { } runtime || !await this._shell!.ShowPromptAsync(
-                    reload ? "Reload linked group" : "Unlink group",
-                    DesktopApp.Text(source.Path),
-                    reload ? "Stop apps and reload" : "Stop apps and unlink"
-                ))
+            var reload = action == CatalogActionId.ReloadGroupFile;
+            if (store is null || owner?.Runtime is not { } runtime)
             {
                 return;
             }
 
-            await ChangeCatalogAsync(() => reload
-                ? runtime.ReloadGroupFileAsync(source.RegistrationId)
-                : runtime.UnlinkGroupFileAsync(source.RegistrationId)
+            var service = new CatalogActionService(runtime);
+            await ChangeCatalogAsync(() => service.ChangeGroupFileAsync(
+                    store,
+                    source.RegistrationId,
+                    action,
+                    path => this._shell!.ShowPromptAsync(
+                        reload ? "Reload linked group" : "Unlink group",
+                        DesktopApp.Text(path),
+                        reload ? "Stop apps and reload" : "Stop apps and unlink",
+                        actionHint: reload
+                            ? $"Stop affected apps and load the latest definitions from {path}."
+                            : $"Stop affected apps and remove {path} from the catalog. The file stays on disk."
+                    ),
+                    CancellationToken.None
+                )
             );
         }
 
-        async Task RegisterGroupFileAsync(bool create)
+        async Task RegisterGroupFileAsync(CatalogActionId action)
         {
+            var create = action == CatalogActionId.CreateGroupFile;
             const string suggestedFileName = "process-yard.json";
             var title = create ? "Create group in file" : "Link existing group file";
             var path = new TextBox { PlaceholderText = create ? suggestedFileName : "Absolute file path" };
@@ -1698,7 +1748,7 @@ internal sealed partial class DesktopApp
                     new FieldLabel(
                         groupNamespace,
                         "Namespace",
-                        "A prefix for the IDs defined in this group file.",
+                        "Prefix IDs from this file so they can coexist with the same local IDs in other files.",
                         required: false
                     )
                 );
@@ -1744,7 +1794,10 @@ internal sealed partial class DesktopApp
                         }
 
                         return true;
-                    }
+                    },
+                    actionHint: create
+                        ? "Write the new group definition and register the file in this catalog."
+                        : "Register the existing group file and save future edits back to it."
                 ))
             {
                 if (create && File.Exists(path.Text!))
@@ -1752,7 +1805,8 @@ internal sealed partial class DesktopApp
                     if (await this._shell!.ShowPromptAsync(
                             "Group file already exists",
                             DesktopApp.Text(path.Text!),
-                            "Link existing file"
+                            "Link existing file",
+                            actionHint: $"Link the file that already exists at {path.Text} and leave its contents intact."
                         ))
                     {
                         await ChangeCatalogAsync(() => store!.AddGroupFileAsync(path.Text!, permanent: true));
@@ -1805,13 +1859,6 @@ internal sealed partial class DesktopApp
             InterfaceIcon.SetButtonLabel(button, icon, label);
             return button;
         }
-
-        static MenuItem GroupFileMenuAction(string label, string icon, Func<Task> execute, string hint)
-        {
-            var item = MenuAction(label, icon, execute);
-            ToolTip.SetTip(item, hint);
-            return item;
-        }
     }
 
     private static Action<string> StatusGlyphUpdater(ContentControl icon, TextBlock label)
@@ -1849,16 +1896,17 @@ internal sealed partial class DesktopApp
     {
         var state = snapshot?.State ?? ProcessState.Stopped;
         var text = snapshot?.Activity ?? RuntimeStatusLabels.GetLabel(state);
-#pragma warning disable CS8524 // Runtime snapshots contain only defined process states.
         var (style, glyph) = state switch
         {
             ProcessState.Stopped => ("stopped", "Stop"),
             ProcessState.Running => ("running", "StatusDot"),
             ProcessState.Completed => ("running", "Check"),
             ProcessState.WaitingAfterSuccess => ("waiting", "Pause"),
-            ProcessState.Preparing or ProcessState.CleaningUp or ProcessState.WaitingForLock or ProcessState.AwaitingStartupKeyword or ProcessState.Processing or ProcessState.Stopping => (
-                "transition", "Refresh"),
-            ProcessState.Failed or ProcessState.PreparationTimedOut or ProcessState.WaitingAfterFailure or ProcessState.StartupTimedOut => ("failed", "Failure")
+            ProcessState.Preparing or ProcessState.CleaningUp or ProcessState.WaitingForLock
+                or ProcessState.AwaitingStartupKeyword or ProcessState.Processing
+                or ProcessState.Stopping => ("transition", "Refresh"),
+            ProcessState.Failed or ProcessState.PreparationTimedOut or ProcessState.WaitingAfterFailure
+                or ProcessState.StartupTimedOut => ("failed", "Failure")
         };
         if (!runApplication && RunSnapshot.GetScriptStatus(snapshot) is { } scriptStatus)
         {
@@ -1870,10 +1918,10 @@ internal sealed partial class DesktopApp
                 ScriptRunResult.Cancelled => ("secondary", "Cancel")
             };
             text = (scriptStatus == ScriptRunResult.Failed ? snapshot?.Activity : null) ??
-                         RuntimeStatusLabels.GetLabel(scriptStatus);
+                   RuntimeStatusLabels.GetLabel(scriptStatus);
             (style, glyph) = (scriptStyle, scriptGlyph);
         }
-#pragma warning restore CS8524
+
         label.Text = RuntimeStatusLabels.ElapsedText(runtime, snapshot, runApplication) is { } elapsed
             ? $"{text} · {elapsed}"
             : text;
@@ -1889,53 +1937,193 @@ internal sealed partial class DesktopApp
         Text = title, Classes = { "page-title" }, TextWrapping = TextWrapping.Wrap
     };
 
-    private static Border Card(
-        Button navigation, Control title, Control status, Control prefix, string menuLabel, Func<ContextMenu> createMenu,
-        Control? commands = null)
+    internal static HyperlinkButton CreateAppUrlButton()
     {
-        const double tileWidth = 282;
-        const double menuSpace = 42;
-        const double commandSpace = 38;
-        const double prefixSpacing = 4;
-        prefix.MinWidth = StartupPrefixMinWidth;
-        prefix.Margin = new Thickness(0, 0, prefixSpacing, 0);
-        DockPanel.SetDock(prefix, Dock.Left);
-        var heading = new DockPanel
+        var button = new HyperlinkButton
         {
-            Margin = new Thickness(0, 0, menuSpace, 0),
-            Children = { prefix, title }
+            Content = TreeActionIcon(InterfaceIcon.Create(CatalogActionIcon(CatalogActionId.OpenUrl))),
+            Padding = new Thickness(TreeActionPadding),
+            VerticalAlignment = VerticalAlignment.Center
         };
-        navigation.Classes.Add("overview-tile-body");
-        navigation.Content = new StackPanel { Spacing = 10, Children = { heading, status } };
-        navigation.Padding = new Thickness(16, 16, 16, commands is null ? 16 : 16 + commandSpace);
-        var menu = MenuButton(menuLabel, createMenu(), compact: true);
-        menu.HorizontalAlignment = HorizontalAlignment.Right;
-        menu.VerticalAlignment = VerticalAlignment.Top;
-        menu.Margin = new Thickness(0, 8, 8, 0);
-        var surface = new Grid { Children = { navigation, menu } };
-        if (commands is not null)
+        Avalonia.Automation.AutomationProperties.SetName(button, "Open URL");
+        return button;
+    }
+
+    internal static Control WithAppUrl(Control name, Control? openUrl)
+    {
+        if (openUrl is null)
         {
-            commands.HorizontalAlignment = HorizontalAlignment.Left;
-            commands.VerticalAlignment = VerticalAlignment.Bottom;
-            commands.Margin = new Thickness(16, 0, 16, 12);
-            surface.Children.Add(commands);
+            return name;
         }
 
-        var contextMenu = createMenu();
+        // Keep the button next to short names and reserve its width when the name needs trimming.
+        var heading = new Grid
+        {
+            ColumnDefinitions = new("*,Auto"), HorizontalAlignment = HorizontalAlignment.Left, Children = { name, openUrl }
+        };
+        Grid.SetColumn(openUrl, 1);
+        return heading;
+    }
+
+    private static OverviewItem CreateOverviewItem(
+        Button navigation,
+        Control title,
+        Control status,
+        Control prefix,
+        string menuLabel,
+        IReadOnlyList<CatalogAction> actions,
+        Control? commands = null,
+        Control? gridBrowser = null,
+        Control? tileBrowser = null,
+        Action<Action>? registerRefresh = null)
+    {
+        prefix.MinWidth = StartupPrefixMinWidth;
+        var menu = MenuButton(
+            menuLabel,
+            CreateCatalogMenu(actions, isGridOverflow: false, registerRefresh: registerRefresh),
+            compact: true
+        );
+        menu.HorizontalAlignment = HorizontalAlignment.Right;
+
+        var contextMenu = CreateCatalogMenu(actions, isGridOverflow: false, registerRefresh: registerRefresh);
         contextMenu.Placement = PlacementMode.Pointer;
         contextMenu.PlacementConstraintAdjustment = PopupPositionerConstraintAdjustment.FlipX |
                                                     PopupPositionerConstraintAdjustment.FlipY |
                                                     PopupPositionerConstraintAdjustment.SlideX |
                                                     PopupPositionerConstraintAdjustment.SlideY;
-        return new Border
+        var gridActions = new List<Control>();
+        var overflow = new List<CatalogAction>();
+        var inlineActions = new List<(CatalogActionGroup Group, Button Button, Border? Divider)>();
+        CatalogActionGroup? inlineGroup = null;
+        var lifecycleUpdates = new List<(CatalogAction Action, Action<LifecycleAction> Update)>();
+        foreach (var action in actions)
         {
-            Classes = { "card", "overview-tile" },
-            Padding = new Thickness(0),
-            Width = tileWidth,
-            Child = surface,
-            ContextMenu = contextMenu
-        };
+            var group = action.Group;
+            var placement = CatalogActionService.GridPlacementFor(action.Id);
+            if (placement is GridActionPlacement.Hidden or GridActionPlacement.AfterName)
+            {
+                continue;
+            }
+
+            if (placement == GridActionPlacement.Overflow)
+            {
+                overflow.Add(action);
+                continue;
+            }
+
+            Border? divider = null;
+            if (inlineGroup is { } previousInlineGroup && previousInlineGroup != group)
+            {
+                divider = CreateActionDivider();
+                gridActions.Add(divider);
+            }
+
+            var button = Command(
+                action.Label,
+                () => action.Unavailable?.Invoke() is null ? action.Execute() : Task.CompletedTask,
+                action.Unavailable,
+                () => action.Lifecycle is { } lifecycle && action.ReadAvailability is { } read &&
+                      action.LifecycleHint is { } lifecycleHint
+                    ? lifecycleHint(lifecycle with { Count = CatalogActionService.CountFor(read(), action.Id) })
+                    : action.Hint ?? action.Label
+            );
+            var glyph = InterfaceIcon.Create(CatalogActionIcon(action.Id));
+            var icon = TreeActionIcon(glyph);
+            if (action.Lifecycle is { } lifecycle)
+            {
+                var (_, brush) = LifecycleResources(lifecycle.Appearance);
+                glyph.Bind(ContentControl.ForegroundProperty, new DynamicResourceExtension(brush));
+                var count = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+                button.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { icon, count } };
+                lifecycleUpdates.Add((action, UpdateLifecycle));
+
+                void UpdateLifecycle(LifecycleAction state)
+                {
+                    button.IsVisible = state.Count > 0;
+                    count.Text = state.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    Avalonia.Automation.AutomationProperties.SetName(button, state.CountLabel);
+                }
+            }
+            else
+            {
+                button.Content = icon;
+            }
+
+            button.Padding = new Thickness(TreeActionPadding);
+            button.Classes.Add("compact-menu");
+            button.Classes.Set("danger", action.Danger);
+            if (action.Lifecycle is null)
+            {
+                Avalonia.Automation.AutomationProperties.SetName(button, action.Label);
+            }
+
+            gridActions.Add(button);
+            inlineActions.Add((group, button, divider));
+            inlineGroup = group;
+        }
+
+        RefreshActions();
+        registerRefresh?.Invoke(RefreshActions);
+
+        void RefreshActions()
+        {
+            if (lifecycleUpdates.Count > 0)
+            {
+                var availability = lifecycleUpdates[0].Action.ReadAvailability!();
+                foreach (var (action, update) in lifecycleUpdates)
+                {
+                    update(action.Lifecycle!.Value with { Count = CatalogActionService.CountFor(availability, action.Id) });
+                }
+            }
+
+            RefreshDividers();
+        }
+
+        void RefreshDividers()
+        {
+            CatalogActionGroup? previousVisibleGroup = null;
+            Border? pending = null;
+            foreach (var (actionGroup, button, separator) in inlineActions)
+            {
+                if (separator is not null)
+                {
+                    separator.IsVisible = false;
+                    pending = separator;
+                }
+
+                if (button.IsVisible)
+                {
+                    if (pending is not null)
+                    {
+                        pending.IsVisible = previousVisibleGroup.HasValue && previousVisibleGroup.Value != actionGroup;
+                        pending = null;
+                    }
+
+                    previousVisibleGroup = actionGroup;
+                }
+            }
+        }
+
+        if (overflow.Count > 0)
+        {
+            gridActions.Add(MenuButton(menuLabel, CreateCatalogMenu(overflow, isGridOverflow: true), compact: true));
+        }
+
+        return new OverviewItem(
+            navigation,
+            title,
+            status,
+            prefix,
+            menu,
+            contextMenu,
+            commands,
+            gridActions,
+            gridBrowser,
+            tileBrowser
+        );
     }
+
+    private static Border CreateActionDivider() => new() { Classes = { "overview-action-divider" } };
 
     private static Viewbox TreeActionIcon(Control icon)
         => new() { Width = TreeActionIconSize, Height = TreeActionIconSize, Child = icon };
@@ -1949,38 +2137,158 @@ internal sealed partial class DesktopApp
             button.Classes.Add("compact-menu");
             button.Padding = new Thickness(TreeActionPadding);
         }
+
         Avalonia.Automation.AutomationProperties.SetName(button, label);
-        DesktopApp.SetCommandHint(button, $"Open {char.ToLowerInvariant(label[0])}{label[1..]}.");
+        DesktopApp.SetCommandHint(
+            button,
+            $"Show additional commands for {label["More actions for ".Length..]}, such as editing or managing the catalog entry."
+        );
         menu.Placement = PlacementMode.BottomEdgeAlignedRight;
         button.Click += (_, _) => menu.Open(button);
         return button;
     }
 
-    private static MenuItem MenuAction(
-        string label,
-        string icon,
-        Func<Task> execute,
-        Func<string?>? unavailable = null,
-        bool danger = false)
+    private static ContextMenu CreateCatalogMenu(
+        IEnumerable<CatalogAction> actions,
+        bool isGridOverflow,
+        Action<Action>? registerRefresh = null)
     {
-        var item = new MenuItem { Header = label, Icon = InterfaceIcon.Create(icon) };
-        item.Classes.Set("danger", danger);
-        if (unavailable is not null)
+        var menu = new ContextMenu();
+        var lifecycleItems = new List<(MenuItem Item, CatalogAction Action, CountedLabel Label)>();
+        CatalogActionGroup? previousGroup = null;
+        foreach (var action in actions.Where(action => CatalogActionService.IsVisibleInMenu(action.Id, isGridOverflow)))
+        {
+            if (previousGroup.HasValue && previousGroup.Value != action.Group)
+            {
+                menu.Items.Add(new Separator());
+            }
+
+            var item = CreateMenuAction(action);
+            menu.Items.Add(item);
+            if (action.Lifecycle is { } state)
+            {
+                var label = new CountedLabel(state.Label, state.Count);
+                item.Header = label;
+                lifecycleItems.Add((item, action, label));
+            }
+
+            previousGroup = action.Group;
+        }
+
+        menu.Opened += (_, _) => Refresh();
+        if (lifecycleItems.Count > 0)
+        {
+            registerRefresh?.Invoke(() =>
+                {
+                    if (menu.IsOpen)
+                    {
+                        Refresh();
+                    }
+                }
+            );
+        }
+
+        return menu;
+
+        void Refresh()
+        {
+            var availability = lifecycleItems.Count > 0 ? lifecycleItems[0].Action.ReadAvailability!() : default;
+            foreach (var (item, action, label) in lifecycleItems)
+            {
+                var state = action.Lifecycle!.Value with { Count = CatalogActionService.CountFor(availability, action.Id) };
+                label.SetCount(state.Count);
+                if (action.LifecycleHint is { } lifecycleHint)
+                {
+                    ToolTip.SetTip(item, lifecycleHint(state));
+                }
+
+                Avalonia.Automation.AutomationProperties.SetName(item, state.CountLabel);
+                item.IsVisible = state.Count > 0;
+            }
+
+            Separator? pending = null;
+            var hasVisibleItem = false;
+            foreach (var item in menu.Items)
+            {
+                if (item is Separator separator)
+                {
+                    separator.IsVisible = false;
+                    pending = separator;
+                }
+                else if (item is MenuItem { IsVisible: true })
+                {
+                    if (pending is not null)
+                    {
+                        pending.IsVisible = hasVisibleItem;
+                        pending = null;
+                    }
+
+                    hasVisibleItem = true;
+                }
+            }
+        }
+    }
+
+    private static (string Icon, string Brush) LifecycleResources(LifecycleAppearance appearance)
+        => appearance switch
+        {
+            LifecycleAppearance.Start => ("Play", "YardPositive"),
+            LifecycleAppearance.Restart => ("Refresh", "YardRestart"),
+            LifecycleAppearance.Stop => (InterfaceIcon.StopAction, "YardDanger")
+        };
+
+    private static string CatalogActionIcon(CatalogActionId action)
+        => action switch
+        {
+            CatalogActionId.Start => "Play",
+            CatalogActionId.Stop => InterfaceIcon.StopAction,
+            CatalogActionId.Restart or CatalogActionId.ReloadGroupFile => "Refresh",
+            CatalogActionId.CreateApplication => "MonitorAdd",
+            CatalogActionId.CreateGroup => "Add",
+            CatalogActionId.AddLink or CatalogActionId.CreateLink or CatalogActionId.UnlinkGroupFile => "Link",
+            CatalogActionId.CreateGroupFile => "GroupFileAdd",
+            CatalogActionId.LinkGroupFile => "GroupFileLink",
+            CatalogActionId.Edit => "Edit",
+            CatalogActionId.Delete => "Trash",
+            CatalogActionId.Copy or CatalogActionId.CopyToGroup => "Copy",
+            CatalogActionId.MoveToGroup => "Folder",
+            CatalogActionId.OpenUrl => "OpenExternal"
+        };
+
+    private static MenuItem CreateMenuAction(CatalogAction action)
+    {
+        var item = new MenuItem { Header = action.Label, Icon = InterfaceIcon.Create(CatalogActionIcon(action.Id)) };
+        item.Classes.Set("danger", action.Danger);
+        if (action.Lifecycle is { } lifecycle)
+        {
+            if (item.Icon is Control glyph)
+            {
+                var (_, brush) = LifecycleResources(lifecycle.Appearance);
+                glyph.Bind(ContentControl.ForegroundProperty, new DynamicResourceExtension(brush));
+            }
+        }
+
+        if (action.Hint is { } hint)
+        {
+            ToolTip.SetTip(item, hint);
+        }
+
+        if (action.Unavailable is { } unavailable)
         {
             item.AttachedToVisualTree += (_, _) =>
             {
                 var reason = unavailable();
                 item.IsEnabled = reason is null;
                 ToolTip.SetShowOnDisabled(item, true);
-                ToolTip.SetTip(item, reason);
+                ToolTip.SetTip(item, reason ?? action.Hint);
             };
         }
 
         item.Click += async (_, _) =>
         {
-            if (unavailable?.Invoke() is null)
+            if (action.Unavailable?.Invoke() is null)
             {
-                await execute();
+                await action.Execute();
             }
         };
         return item;
@@ -2008,12 +2316,5 @@ internal sealed partial class DesktopApp
         }
 
         return bitmap;
-    }
-
-    private enum CreationKind
-    {
-        Application,
-        Group,
-        Link
     }
 }

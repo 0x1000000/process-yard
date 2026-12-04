@@ -23,6 +23,7 @@
                     <SolidColorBrush x:Key="YardDanger">#9F2944</SolidColorBrush>
                     <SolidColorBrush x:Key="YardStoppedBackground">#F9E4E8</SolidColorBrush>
                     <SolidColorBrush x:Key="YardPositive">#146446</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardRestart">#984600</SolidColorBrush>
                     <SolidColorBrush x:Key="YardRunningBackground">#DDF1E7</SolidColorBrush>
                     <SolidColorBrush x:Key="YardWaiting">#684396</SolidColorBrush>
                     <SolidColorBrush x:Key="YardTransition">#805000</SolidColorBrush>
@@ -41,6 +42,7 @@
                     <SolidColorBrush x:Key="YardDanger">#9D2E42</SolidColorBrush>
                     <SolidColorBrush x:Key="YardStoppedBackground">#F6E0DC</SolidColorBrush>
                     <SolidColorBrush x:Key="YardPositive">#17634D</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardRestart">#984600</SolidColorBrush>
                     <SolidColorBrush x:Key="YardRunningBackground">#E1EFE0</SolidColorBrush>
                     <SolidColorBrush x:Key="YardWaiting">#684396</SolidColorBrush>
                     <SolidColorBrush x:Key="YardTransition">#805000</SolidColorBrush>
@@ -59,6 +61,7 @@
                     <SolidColorBrush x:Key="YardDanger">#FF9BAA</SolidColorBrush>
                     <SolidColorBrush x:Key="YardStoppedBackground">#402B35</SolidColorBrush>
                     <SolidColorBrush x:Key="YardPositive">#87DEC1</SolidColorBrush>
+                    <SolidColorBrush x:Key="YardRestart">#FFB66E</SolidColorBrush>
                     <SolidColorBrush x:Key="YardRunningBackground">#233B33</SolidColorBrush>
                     <SolidColorBrush x:Key="YardWaiting">#D3B4FA</SolidColorBrush>
                     <SolidColorBrush x:Key="YardTransition">#FFD087</SolidColorBrush>
@@ -94,9 +97,15 @@
             <Setter Property="CornerRadius" Value="10" />
             <Setter Property="Padding" Value="16" />
         </Style>
-        <Style Selector="Border.overview-tile:pointerover">
+        <Style Selector="Border.overview-tile:pointerover, Border.overview-tile.name-hover">
             <Setter Property="Background" Value="{DynamicResource YardHover}" />
             <Setter Property="BorderBrush" Value="{DynamicResource YardAccent}" />
+        </Style>
+        <Style Selector="Border.overview-action-divider">
+            <Setter Property="Width" Value="1" />
+            <Setter Property="Height" Value="16" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Background" Value="{DynamicResource YardStroke}" />
         </Style>
         <Style Selector="Button.overview-tile-body">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -130,6 +139,10 @@
         <Style Selector="TextBlock.secondary">
             <Setter Property="Foreground" Value="{DynamicResource YardMuted}" />
             <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="Run.count-suffix">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontStyle" Value="Italic" />
         </Style>
         <Style Selector="Border.page-header">
             <Setter Property="Background" Value="{DynamicResource YardRail}" />

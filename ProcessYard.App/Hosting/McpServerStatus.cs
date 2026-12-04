@@ -18,7 +18,6 @@ internal sealed class McpServerStatus(string binding)
 
     internal void CountRequest() => Interlocked.Increment(ref this._requests);
 
-#pragma warning disable CS8524 // The server assigns only named listener states.
     internal static string Label(McpListenerState state) => state switch
     {
         McpListenerState.Listening => "Listening",
@@ -26,15 +25,14 @@ internal sealed class McpServerStatus(string binding)
         McpListenerState.InvalidToken => "Invalid MCP token",
         McpListenerState.Disabled => "Disabled"
     };
-#pragma warning restore CS8524
 
-    private static IPEndPoint? ParseEndpoint(string binding) =>
-        ManagerSettingsValidation.TryGetBinding(binding, out var address, out var port) && address is not null
+    private static IPEndPoint? ParseEndpoint(string binding)
+        => ManagerSettingsValidation.TryGetBinding(binding, out var address, out var port) && address is not null
             ? new(address, port)
             : null;
 
-    internal static bool IsPortError(Exception exception) =>
-        exception is SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse or SocketError.AccessDenied
-            or SocketError.AddressNotAvailable } ||
-        exception.InnerException is { } cause && IsPortError(cause);
+    internal static bool IsPortError(Exception exception) => exception is SocketException
+    {
+        SocketErrorCode: SocketError.AddressAlreadyInUse or SocketError.AccessDenied or SocketError.AddressNotAvailable
+    } || exception.InnerException is { } cause && IsPortError(cause);
 }

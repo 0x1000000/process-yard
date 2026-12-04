@@ -5,6 +5,39 @@ namespace ProcessYard.Windows.IntegrationTests;
 
 public sealed class DesktopPreferencesTests
 {
+    private const string PreferencesFileName = "desktop.json";
+
+    [Theory]
+    [InlineData("Tiles")]
+    [InlineData("Grid")]
+    public void OverviewViewModeRoundTrips(string mode)
+    {
+        using var directory = new TemporaryDirectory();
+        var path = Path.Combine(directory.Path, PreferencesFileName);
+        var preferences = new DesktopPreferences(Theme: "Dark", OverviewViewMode: mode);
+
+        preferences.Save(path);
+
+        Assert.Equal(preferences, DesktopPreferences.Load(path));
+    }
+
+    [Theory]
+    [InlineData("""{"theme":"Dark","navigationWidth":450}""")]
+    [InlineData("""{"theme":"Dark","navigationWidth":450,"overviewViewMode":"unknown"}""")]
+    [InlineData("""{"theme":"Dark","navigationWidth":450,"overviewViewMode":null}""")]
+    [InlineData("""{"theme":"Dark","overviewViewMode":{"value":42},"navigationWidth":450}""")]
+    public void MissingOrUnrecognizedOverviewViewModeUsesTiles(string json)
+    {
+        using var directory = new TemporaryDirectory();
+        var path = Path.Combine(directory.Path, PreferencesFileName);
+        File.WriteAllText(path, json);
+
+        Assert.Equal(
+            new DesktopPreferences(Theme: "Dark", NavigationWidth: 450, OverviewViewMode: "Tiles"),
+            DesktopPreferences.Load(path)
+        );
+    }
+
     [Theory]
     [InlineData("System")]
     [InlineData("Light")]
@@ -61,5 +94,14 @@ public sealed class DesktopPreferencesTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    private sealed class TemporaryDirectory : IDisposable
+    {
+        private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("ProcessYardDesktop");
+
+        internal string Path => this._directory.FullName;
+
+        public void Dispose() => this._directory.Delete(recursive: true);
     }
 }
