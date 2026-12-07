@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
+using ProcessYard.App.Workspace;
 
 namespace ProcessYard.App.DebugUi;
 
@@ -26,6 +27,7 @@ internal sealed class DebugUiHost(string profile, byte[] credential) : IDisposab
     private const string MutexNamePrefix = @"Local\ProcessYard.Debug.";
     private const string BearerPrefix = "Bearer ";
     private const string WindowQueryParameter = "window";
+    private const string PromptControlName = "Prompt";
     private const string WindowsPath = "/windows";
     private const string TreePath = "/tree";
     private const string ScreenshotPath = "/screenshot";
@@ -231,7 +233,10 @@ internal sealed class DebugUiHost(string profile, byte[] credential) : IDisposab
         }
 
         var snapshot = Guid.NewGuid().ToString("N");
-        var elements = window.GetVisualDescendants()
+        // Workspace prompts share the window with the disabled page underneath them.
+        var shell = window.GetVisualDescendants().OfType<DesktopShell>().FirstOrDefault();
+        var prompt = shell is { HasPrompt: true } ? shell.FindControl<ContentControl>(PromptControlName) : null;
+        var elements = ((Control?)prompt ?? window).GetVisualDescendants()
             .OfType<Control>()
             .Where(static control => control.IsEffectivelyVisible && (AutomationProperties.GetName(control) is not null ||
                                                                       control is Button or MenuItem or ComboBox or TabControl

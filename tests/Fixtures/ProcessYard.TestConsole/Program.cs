@@ -51,6 +51,12 @@ switch (args)
                 return 0;
             }
 
+            if (line.StartsWith("exit:", StringComparison.Ordinal))
+            {
+                Console.WriteLine(line["exit:".Length..]);
+                return 0;
+            }
+
             if (line.StartsWith("stderr:", StringComparison.Ordinal))
             {
                 Console.Error.WriteLine(line["stderr:".Length..]);

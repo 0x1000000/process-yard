@@ -10,6 +10,9 @@ namespace ProcessYard.Automation;
 
 internal static class RuntimeTools
 {
+    internal const string SendAppInputTool = "send_app_input";
+    private const string WaitForOutputTool = "wait_for_output";
+    private const string TextParameter = "text";
     private const string StartTool = "start_managed_app";
     private const string StopTool = "stop_managed_app";
     private const string RestartTool = "restart_managed_app";
@@ -40,6 +43,21 @@ internal static class RuntimeTools
 
     internal static IReadOnlyList<Tool> Tools { get; } =
     [
+        Create(
+            SendAppInputTool,
+            "Send one line to a running managed app with stdin enabled. A newline is appended automatically. Returns true when written or false when stdin is unavailable.",
+            $$$"""{"{{{TextParameter}}}":{"type":"string"}}""",
+            TextParameter
+        ),
+        Create(
+            WaitForOutputTool,
+            "Wait for an exact, case-sensitive stdout or stderr line from a managed app's launch. Searches retained output first. For a shell command, have the command emit a unique completion marker on its own line, then wait for that marker. Include the exit status in the marker if needed.",
+            FormattableString.Invariant(
+                $$$"""{"{{{TextParameter}}}":{"type":"string"},"{{{TimeoutSecondsParameter}}}":{"type":"integer","minimum":0,"maximum":{{{MaxWaitSeconds}}}},"{{{AfterSequenceParameter}}}":{"type":"integer","minimum":0}}"""
+            ),
+            TextParameter,
+            TimeoutSecondsParameter
+        ),
         Create(StartTool, "Start an application or link.", ActionWaitSchema),
         Create(StopTool, "Stop an application or link.", ActionWaitSchema),
         Create(RestartTool, "Restart an application or link.", ActionWaitSchema),
@@ -100,6 +118,48 @@ internal static class RuntimeTools
         if (resolved.Error is { } error)
         {
             return CatalogTools.Result(error, true);
+        }
+
+        if (call.Name is SendAppInputTool or WaitForOutputTool)
+        {
+            if (!arguments.TryGetValue(TextParameter, out var suppliedText) ||
+                suppliedText.ValueKind != JsonValueKind.String || suppliedText.GetString() is not { } text ||
+                text.Contains('\r') || text.Contains('\n'))
+            {
+                return CatalogTools.Result("text must be a single line.", true);
+            }
+
+            var appId = resolved.Id ?? requested;
+            try
+            {
+                if (call.Name == SendAppInputTool)
+                {
+                    var written = await runtime.SendAppInputAsync(appId, text, cancellationToken);
+                    return CatalogTools.Result(written ? "true" : "false");
+                }
+
+                if (Number(TimeoutSecondsParameter, MaxWaitSeconds) is not { } timeoutSeconds)
+                {
+                    return CatalogTools.Result("timeoutSeconds is required.", true);
+                }
+
+                var result = await runtime.WaitForOutputAsync(
+                    appId,
+                    text,
+                    Number(AfterSequenceParameter, long.MaxValue) ?? 0,
+                    TimeSpan.FromSeconds(timeoutSeconds),
+                    cancellationToken
+                );
+                return CatalogTools.Result(JsonSerializer.Serialize(result, ToolJson.Default.OutputWaitResult));
+            }
+            catch (TimeoutException exception)
+            {
+                return CatalogTools.Result(exception.Message, true);
+            }
+            catch (ArgumentException exception)
+            {
+                return CatalogTools.Result(exception.Message, true);
+            }
         }
 
         if (resolved.Id is not { } id || runtime.Get(id) is not { } initial)
@@ -353,11 +413,9 @@ internal static class RuntimeTools
 
     private static CallToolResult MissingStep() => CatalogTools.Result("Application step was not found.", true);
 
-    private static Tool Create(string name, string description, string fields, string? required = null)
+    private static Tool Create(string name, string description, string fields, params string[] required)
     {
-        var requiredFields = required is null
-            ? $"\"{AutomationParameterNames.Id}\""
-            : $"\"{AutomationParameterNames.Id}\",\"{required}\"";
+        var requiredFields = string.Join(",", required.Prepend(AutomationParameterNames.Id).Select(static field => $"\"{field}\""));
         var optionalProperties = fields.Length == 2 ? "" : "," + fields[1..^1];
         var schema = $$"""
                        {"type":"object","required":[{{requiredFields}}],"properties":{"{{AutomationParameterNames.Id}}":{"type":"string"}{{optionalProperties}}},"additionalProperties":false}
@@ -378,6 +436,7 @@ internal sealed record WaitObservation(WaitOutcome Outcome, RunSnapshot Snapshot
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, UseStringEnumConverter = true)]
 [JsonSerializable(typeof(ToolActionObservation))]
 [JsonSerializable(typeof(WaitObservation))]
+[JsonSerializable(typeof(OutputWaitResult))]
 [JsonSerializable(typeof(FilteredOutputPage))]
 [JsonSerializable(typeof(OutputRegexSearch))]
 internal partial class ToolJson : JsonSerializerContext;

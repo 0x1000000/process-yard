@@ -79,6 +79,9 @@
         <Style Selector=":is(Control)">
             <Setter Property="ToolTip.ServiceEnabled" Value="False" />
         </Style>
+        <Style Selector="CheckBox:checked:not(:disabled) /template/ Path#CheckGlyph">
+            <Setter Property="Fill" Value="{DynamicResource YardOnAccent}" />
+        </Style>
         <Style Selector="Window">
             <Setter Property="FontFamily" Value="Segoe UI" />
             <Setter Property="FontSize" Value="14" />

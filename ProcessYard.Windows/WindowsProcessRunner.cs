@@ -101,7 +101,7 @@ public sealed class WindowsProcessRunner : IProcessRunner
                 return await this.RunAsync(
                     start,
                     ShutdownMode.CtrlBreak,
-                    static _ => { },
+                    static (_, _) => { },
                     output,
                     cancellationToken,
                     reduceElevation,
@@ -143,9 +143,16 @@ public sealed class WindowsProcessRunner : IProcessRunner
         CancellationToken cancellationToken)
         => this.LaunchWithProcessIdAsync(launch, _ => started(), output, cancellationToken);
 
-    public async Task<int> LaunchWithProcessIdAsync(
+    public Task<int> LaunchWithProcessIdAsync(
         Launch launch,
         Action<int?> started,
+        Action<OutputStream, string> output,
+        CancellationToken cancellationToken)
+        => this.LaunchWithInputAsync(launch, (id, _) => started(id), output, cancellationToken);
+
+    public async Task<int> LaunchWithInputAsync(
+        Launch launch,
+        Action<int?, Func<string, CancellationToken, Task<bool>>?> started,
         Action<OutputStream, string> output,
         CancellationToken cancellationToken)
     {
@@ -208,7 +215,9 @@ public sealed class WindowsProcessRunner : IProcessRunner
                 output,
                 cancellationToken,
                 reduceElevation,
-                batch
+                batch,
+                enableStandardInput: launch.EnableStandardInput,
+                exitCommand: launch.ExitCommand
             );
         }
         catch (ProcessCreationException exception) when (!batch && IsExternalStartFailure(exception))
@@ -233,7 +242,7 @@ public sealed class WindowsProcessRunner : IProcessRunner
             var exitCode = await this.RunAsync(
                 start,
                 ShutdownMode.CtrlBreak,
-                static _ => { },
+                static (_, _) => { },
                 (stream, line) =>
                 {
                     if (stream == OutputStream.Stdout)
@@ -336,13 +345,15 @@ public sealed class WindowsProcessRunner : IProcessRunner
     private async Task<int> RunAsync(
         ProcessStartInfo start,
         ShutdownMode shutdown,
-        Action<int?> started,
+        Action<int?, Func<string, CancellationToken, Task<bool>>?> started,
         Action<OutputStream, string> output,
         CancellationToken cancellationToken,
         bool reduceElevation,
         bool batch = false,
         OutputStream errorStream = OutputStream.Stderr,
-        bool gracefulCancellation = true)
+        bool gracefulCancellation = true,
+        bool enableStandardInput = false,
+        string? exitCommand = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var job = new ProcessJob();
@@ -361,7 +372,9 @@ public sealed class WindowsProcessRunner : IProcessRunner
             token
         );
         input.DisposeLocalCopyOfClientHandle();
-        if (!batch)
+        // Exit commands use stdin internally, even when the caller cannot send input.
+        var inputWriter = enableStandardInput || shutdown == ShutdownMode.SendStdinLine ? new ProcessInputWriter(input) : null;
+        if (!batch && inputWriter is null)
         {
             input.Dispose();
         }
@@ -379,7 +392,7 @@ public sealed class WindowsProcessRunner : IProcessRunner
         Task stderr = Task.CompletedTask;
         try
         {
-            started(process.Id);
+            started(process.Id, enableStandardInput && inputWriter is not null ? inputWriter.WriteLineAsync : null);
             stdout = Task.Run(() => DrainAsync(outputReader, OutputStream.Stdout));
             stderr = Task.Run(() => DrainAsync(errorReader, errorStream));
             await exited.WaitAsync(cancellationToken);
@@ -400,6 +413,26 @@ public sealed class WindowsProcessRunner : IProcessRunner
                     output(OutputStream.Manager, "The window did not close; terminating the owned process tree.");
                 }
             }
+            else if (gracefulCancellation && !process.HasExited && shutdown == ShutdownMode.SendStdinLine &&
+                     inputWriter is not null && exitCommand is not null)
+            {
+                using var grace = new CancellationTokenSource(GracePeriod);
+                try
+                {
+                    if (await inputWriter.WriteExitCommandAsync(exitCommand, grace.Token))
+                    {
+                        await exited.WaitAsync(grace.Token);
+                    }
+                    else if (!process.HasExited)
+                    {
+                        output(OutputStream.Manager, "Could not send the exit command; terminating the owned process tree.");
+                    }
+                }
+                catch (OperationCanceledException) when (grace.IsCancellationRequested)
+                {
+                    output(OutputStream.Manager, "Stdin shutdown timed out; terminating the owned process tree.");
+                }
+            }
             else if (gracefulCancellation && privateConsole && !process.HasExited)
             {
                 using var grace = new CancellationTokenSource(GracePeriod);
@@ -408,13 +441,21 @@ public sealed class WindowsProcessRunner : IProcessRunner
                     await ConsoleBreak.SendAsync(this.consoleBreakHelper!, process, grace.Token);
                     if (batch && !process.HasExited)
                     {
-                        await input.WriteAsync("Y\r\n"u8.ToArray(), grace.Token);
+                        if (inputWriter is null)
+                        {
+                            await input.WriteAsync("Y\r\n"u8.ToArray(), grace.Token);
+                        }
+                        else
+                        {
+                            await inputWriter.WriteLineAsync("Y", grace.Token);
+                        }
+
                         input.Dispose();
                     }
 
                     await exited.WaitAsync(grace.Token);
                 }
-                catch (Exception exception) when (exception is Win32Exception or IOException or OperationCanceledException)
+                catch (Exception exception) when (exception is Win32Exception or IOException or OperationCanceledException or TimeoutException)
                 {
                     this._logger?.LogWarning(
                         "Graceful console shutdown failed for PID {ProcessId}, terminating the process tree ({ErrorType}, {ErrorCode})",
@@ -430,6 +471,7 @@ public sealed class WindowsProcessRunner : IProcessRunner
         }
         finally
         {
+            inputWriter?.Close();
             job.Dispose();
             if (!process.HasExited)
             {

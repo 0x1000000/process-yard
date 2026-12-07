@@ -3,7 +3,9 @@ using System.Collections.Immutable;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
 using Avalonia.Layout;
+using Avalonia.Threading;
 using ProcessYard.App.Actions.Services;
 using ProcessYard.App.Workspace;
 using ProcessYard.Core;
@@ -138,14 +140,29 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             launchFields,
             "Shutdown mode",
             launch.Shutdown,
-            "CtrlBreak sends a console break signal. CloseWindow asks the app's main window to close. ProcessYard can force the process to stop if it stays open."
+            "CtrlBreak sends a console break signal. CloseWindow asks the app's main window to close. Exit command sends a line to the process. ProcessYard can force the process to stop if it stays open."
         );
+        shutdown.ItemTemplate = new FuncDataTemplate<Core.ShutdownMode>(static (mode, _) => new TextBlock
+        {
+            Text = mode == Core.ShutdownMode.SendStdinLine ? "Exit command" : mode.ToString()
+        });
+        var exitCommandFields = new StackPanel { Spacing = launchFields.Spacing };
+        var exitCommand = Field(
+            exitCommandFields,
+            "Exit command",
+            launch.ExitCommand,
+            "Send this line to the process when you click Stop.",
+            requiredWhenEnabled: true
+        );
+        launchFields.Children.Add(exitCommandFields);
         var monitoring = Choice(
             launchFields,
             "Output monitoring",
             launch.EffectiveMonitoring,
             "None skips keyword checks. Startup readiness waits for the startup keyword. Continuous processing watches for processing, success, and failure markers while the app runs."
         );
+        var enableStandardInput = new CheckBox { Content = "Enable stdin input", IsChecked = launch.EnableStandardInput };
+        launchFields.Children.Add(FieldLabel.WithHelp(enableStandardInput, "Allow MCP clients to send lines of text to this process."));
         var readinessFields = new StackPanel { Spacing = application.Spacing, Margin = EditFormSpacing.BeforeField };
         readinessFields.Children.Add(new TextBlock { Text = "Startup readiness", Classes = { "section-title" } });
         var timeout = Field(
@@ -188,7 +205,8 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
         );
         launchFields.Children.Add(continuousFields);
         run.IsCheckedChanged += (_, _) => RefreshLaunch();
-        monitoring.SelectionChanged += (_, _) => RefreshLaunch();
+        monitoring.SelectionChanged += (_, _) => RefreshLaunchSections();
+        shutdown.SelectionChanged += (_, _) => RefreshLaunchSections();
         RefreshLaunch();
 
         var watcher = Section();
@@ -259,6 +277,7 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
         var withoutCleanup = sections[..cleanupIndex];
         var initial = panels.Select(panel => Inputs(panel).Select(InputValue).ToArray()).ToArray();
         var errors = new HashSet<int>();
+        var pendingHeaders = new bool[sections.Length];
         var fieldFeedback = new List<(int Section, FieldFeedback Feedback)>();
         WatchField(
             0,
@@ -291,6 +310,15 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             environment,
             () => run.IsChecked == true && !EnvironmentFields.TryRead(environment.Text, launch.Environment, out _)
                 ? EnvironmentFields.InvalidOverride
+                : null
+        );
+        WatchField(
+            2,
+            exitCommandFields,
+            exitCommand,
+            () => run.IsChecked == true && shutdown.SelectedItem is Core.ShutdownMode.SendStdinLine &&
+                  !CatalogValidation.IsValidExitCommand(exitCommand.Text)
+                ? "Enter a non-blank exit command on one line."
                 : null
         );
         WatchField(
@@ -398,6 +426,7 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
                 }
 
                 var mode = (MonitoringMode)monitoring.SelectedItem!;
+                var shutdownMode = (Core.ShutdownMode)shutdown.SelectedItem!;
                 var argumentText = (arguments.Text ?? "").Replace("\r\n", "\n", StringComparison.Ordinal);
                 var launchDraft = launch with
                 {
@@ -410,7 +439,9 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
                     argumentText.Length == 0 ? [] : argumentText.Split('\n').ToImmutableArray(),
                     Environment = overrides,
                     InheritElevation = inheritElevation.IsChecked == true,
-                    Shutdown = (Core.ShutdownMode)shutdown.SelectedItem!,
+                    EnableStandardInput = enableStandardInput.IsChecked == true,
+                    Shutdown = shutdownMode,
+                    ExitCommand = shutdownMode == Core.ShutdownMode.SendStdinLine ? exitCommand.Text : null,
                     Monitoring = mode,
                     StartupKeyword = mode == MonitoringMode.StartupReadiness ? startup() : null,
                     StartupTimeoutSeconds
@@ -524,26 +555,45 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
                 feedback.Feedback.Refresh();
             }
 
-            UpdateHeaders();
+            if (!pendingHeaders[section])
+            {
+                pendingHeaders[section] = true;
+                // Let the control redraw before updating the tab's change marker.
+                Dispatcher.UIThread.Post(() =>
+                {
+                    pendingHeaders[section] = false;
+                    UpdateHeader(section);
+                }, DispatcherPriority.Background);
+            }
         }
 
         void UpdateHeaders()
         {
             for (var index = 0; index < sections.Length; index++)
             {
-                var modified = !initial[index].SequenceEqual(Inputs(panels[index]).Select(InputValue));
-                var invalid = errors.Contains(index) || (index == 1 && preparation.HasVisitedErrors) ||
-                              (index == cleanupIndex && cleanup.HasVisitedErrors) ||
-                              fieldFeedback.Any(item => item.Section == index && item.Feedback.HasError);
-                int? count = index == 1 ? preparation.StepCount : index == cleanupIndex ? cleanup.StepCount : null;
-                var markers = (modified ? " *" : "") + (invalid ? " (error)" : "");
-                var countedLabel = count is { } stepCount ? new CountedLabel(labels[index], stepCount, markers) : null;
-                var caption = countedLabel?.Caption ?? labels[index] + markers;
-                sections[index].Header = countedLabel is null
-                    ? InterfaceIcon.Label(icons[index], caption)
-                    : InterfaceIcon.Label(icons[index], countedLabel);
-                Avalonia.Automation.AutomationProperties.SetName(sections[index], caption);
+                UpdateHeader(index);
             }
+        }
+
+        void UpdateHeader(int index)
+        {
+            var modified = !initial[index].SequenceEqual(Inputs(panels[index]).Select(InputValue));
+            var invalid = errors.Contains(index) || (index == 1 && preparation.HasVisitedErrors) ||
+                          (index == cleanupIndex && cleanup.HasVisitedErrors) ||
+                          fieldFeedback.Any(item => item.Section == index && item.Feedback.HasError);
+            int? count = index == 1 ? preparation.StepCount : index == cleanupIndex ? cleanup.StepCount : null;
+            var markers = (modified ? " *" : "") + (invalid ? " (error)" : "");
+            var countedLabel = count is { } stepCount ? new CountedLabel(labels[index], stepCount, markers) : null;
+            var caption = countedLabel?.Caption ?? labels[index] + markers;
+            if (Avalonia.Automation.AutomationProperties.GetName(sections[index]) == caption)
+            {
+                return;
+            }
+
+            sections[index].Header = countedLabel is null
+                ? InterfaceIcon.Label(icons[index], caption)
+                : InterfaceIcon.Label(icons[index], countedLabel);
+            Avalonia.Automation.AutomationProperties.SetName(sections[index], caption);
         }
 
         void RefreshLaunch()
@@ -555,6 +605,12 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
                 input.IsEnabled = running;
             }
 
+            RefreshLaunchSections();
+        }
+
+        void RefreshLaunchSections()
+        {
+            exitCommandFields.IsVisible = shutdown.SelectedItem is Core.ShutdownMode.SendStdinLine;
             readinessFields.IsVisible = monitoring.SelectedItem is MonitoringMode.StartupReadiness;
             continuousFields.IsVisible = monitoring.SelectedItem is MonitoringMode.ContinuousProcessing;
         }

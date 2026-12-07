@@ -240,6 +240,32 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         return CatalogTopology.SharedSteps(new CatalogTopology(document).IndividualStart(id)).ToImmutableArray();
     }
 
+    public Task<bool> SendAppInputAsync(string id, string text, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Func<string, CancellationToken, Task<bool>>? write;
+        lock (this._gate)
+        {
+            write = this.FindAppLaunch(id)?.WriteInput;
+        }
+
+        return write is null ? Task.FromResult(false) : write(text, cancellationToken);
+    }
+
+    public Task<OutputWaitResult> WaitForOutputAsync(
+        string id, string text, long afterSequence, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        OutputBuffer? output;
+        lock (this._gate)
+        {
+            output = this.FindAppLaunch(id)?.Output;
+        }
+
+        return output is null ? Task.FromResult(new OutputWaitResult(OutputWaitOutcome.Unavailable)) :
+            output.WaitForLineAsync(text, afterSequence, timeout, cancellationToken);
+    }
+
     public OutputPage? ReadOutput(string id, string stepId, long? after = null, int limit = OutputReadLimits.DefaultStepLines)
     {
         if (limit is < OutputReadLimits.MinLines or > OutputReadLimits.MaxStepLines)
@@ -770,6 +796,7 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                     var target = this.GetTarget(entry);
                     target.Definition = entry;
                     target.Buffers.Clear();
+                    target.Launch = null;
                     run = new(occurrence, operation);
                     this._runs.Add(Key(entry), run);
                     target.Snapshot = target.Snapshot with
@@ -1128,7 +1155,11 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             // Candidate registration runs in scheduler order. Keep process creation off its dispatch path.
             await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
             var launch = entry.LaunchStep ?? throw new InvalidOperationException("Launch settings are required.");
-            launchRun = this.Capture(target, launch.Id, DateTimeOffset.UtcNow);
+            lock (this._gate)
+            {
+                launchRun = this.Capture(target, launch.Id, DateTimeOffset.UtcNow);
+                target.Launch = launchRun;
+            }
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             Task timer = Task.CompletedTask;
             var processStarted = false;
@@ -1136,12 +1167,12 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             try
             {
                 this._logger?.LogDebug("Dispatching managed launch for {TargetId}", entry.Id);
-                exit = await this.runner.LaunchWithProcessIdAsync(
+                exit = await this.runner.LaunchWithInputAsync(
                     this.catalog.ResolveLaunch(
                         entry.Id,
                         launch with { Environment = run.Occurrence.ApplyEnvironment(launch.Environment) }
                     ),
-                    processId =>
+                    (processId, writeInput) =>
                     {
                         lock (this._gate)
                         {
@@ -1151,6 +1182,7 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                             }
 
                             processStarted = true;
+                            launchRun.WriteInput = writeInput;
                             var monitoring = launch.EffectiveMonitoring;
                             if (!Enum.IsDefined(monitoring))
                             {
@@ -1362,7 +1394,9 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                 launchRun.Append(OutputStream.Manager, failure);
             }
 
+            launchRun.WriteInput = null;
             launchRun.Finish(state, exit);
+            launchRun.Output.Complete();
         }
     }
 
@@ -1621,6 +1655,13 @@ public sealed partial class RuntimeManager : IAsyncDisposable
     private static IEnumerable<StartOccurrence> SelectOccurrences(StartBranch branch)
         => branch.Work is { } work ? [work] : branch.Children.SelectMany(SelectOccurrences);
 
+    // Called under _gate so the returned launch stays bound to this invocation.
+    private StepRun? FindAppLaunch(string id)
+    {
+        var app = this.catalog.Current.Applications.FirstOrDefault(entry => entry.TargetId is null && Ids.Equals(entry.Id, id));
+        return app is null ? null : this._targets.GetValueOrDefault(Key(app))?.Launch;
+    }
+
     private OutputPage? ReadOutputCore(string id, string stepId, long? after, int? limit)
     {
         lock (this._gate)
@@ -1798,6 +1839,8 @@ public sealed partial class RuntimeManager : IAsyncDisposable
     {
         internal OutputBuffer Output { get; } = output;
 
+        internal Func<string, CancellationToken, Task<bool>>? WriteInput { get; set; }
+
         internal DateTimeOffset? StartedAt { get; private set; } = startedAt;
 
         internal PreparationLocks.Request? LockRequest { get; private set; }
@@ -1897,6 +1940,8 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         internal Entry? Definition { get; set; }
 
         internal TransitionHistory<HistoricalSnapshot> History { get; } = new();
+
+        internal StepRun? Launch { get; set; }
 
         internal Dictionary<string, StepRun> Buffers { get; } = new(Ids);
     }

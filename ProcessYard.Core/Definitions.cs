@@ -109,7 +109,8 @@ public enum MarkerStream
 public enum ShutdownMode
 {
     CtrlBreak,
-    CloseWindow
+    CloseWindow,
+    SendStdinLine
 }
 
 public sealed record Marker(string Text, MarkerStream Stream = MarkerStream.Both);
@@ -131,6 +132,12 @@ public sealed record Launch(
     Marker? Processing = null)
 {
     public bool InheritElevation { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EnableStandardInput { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExitCommand { get; init; }
 
     [JsonIgnore]
     public MonitoringMode EffectiveMonitoring => this.Monitoring ??

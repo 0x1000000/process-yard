@@ -9,6 +9,65 @@ namespace ProcessYard.Windows.IntegrationTests;
 
 public sealed class WindowsProcessRunnerTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StopSendsExitCommandAndFallsBackIfTheProcessStaysOpen(bool readsInput)
+    {
+        const string finalLine = "closed normally";
+        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Console", "ProcessYard.TestConsole.exe");
+        var launch = new Launch(
+            "launch",
+            "Launch",
+            fixture,
+            readsInput ? ["relay"] : ["hold", "ignore"],
+            Shutdown: ShutdownMode.SendStdinLine
+        )
+        {
+            ExitCommand = "exit:" + finalLine
+        };
+        using var stop = new CancellationTokenSource();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var output = new ConcurrentQueue<(OutputStream Stream, string Text)>();
+        var run = new WindowsProcessRunner().LaunchWithInputAsync(
+            launch,
+            static (_, writeInput) => Assert.Null(writeInput),
+            (stream, text) =>
+            {
+                output.Enqueue((stream, text));
+                if (stream == OutputStream.Stdout && text.StartsWith("ready", StringComparison.Ordinal))
+                {
+                    ready.TrySetResult();
+                }
+            },
+            stop.Token
+        );
+
+        try
+        {
+            await ready.Task.WaitAsync(deadline.Token);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run.WaitAsync(deadline.Token));
+        if (readsInput)
+        {
+            Assert.Equal((OutputStream.Stdout, finalLine), Assert.Single(output, static line => line.Text == finalLine));
+            Assert.DoesNotContain(output, static line => line.Stream == OutputStream.Manager);
+        }
+        else
+        {
+            Assert.Equal(
+                (OutputStream.Manager, "Stdin shutdown timed out; terminating the owned process tree."),
+                Assert.Single(output, static line => line.Stream == OutputStream.Manager)
+            );
+        }
+    }
+
     [Fact]
     public async Task FailingPreparationIsRunOnceAndPreservesItsExitCode()
     {

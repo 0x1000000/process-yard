@@ -132,7 +132,8 @@ internal static partial class CatalogTools
 
                     var definitionCall = DefinitionTools.Handles(call?.Name) || call?.Name == GroupFileTools.AddTool.Name;
                     var requestId = request.JsonRpcRequest.Id.ToString();
-                    var arguments = definitionCall || log is null || request.JsonRpcRequest.Params is not { } raw
+                    var omitArguments = definitionCall || call?.Name == RuntimeTools.SendAppInputTool;
+                    var arguments = omitArguments || log is null || request.JsonRpcRequest.Params is not { } raw
                         ? null
                         : raw["arguments"]?.ToJsonString();
                     try
@@ -193,7 +194,7 @@ internal static partial class CatalogTools
                             arguments,
                             Stopwatch.GetElapsedTime(start),
                             false,
-                            definitionCall ? "" : exception.Message,
+                            omitArguments ? "" : exception.Message,
                             credential
                         );
                         throw;

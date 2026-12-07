@@ -20,6 +20,8 @@ request.
 | `GET /screenshot?window=<id>` | PNG of the window's Avalonia content                        |
 | `POST /actions`               | JSON action with `id` and `operation`                       |
 
+While a workspace prompt is open, the tree lists the prompt controls. Read the tree again after dismissing it to access the page controls.
+
 Actions include `invoke`, `toggle`, `focus`, `edit` (with `text`), `open` and `close` (for dropdowns),
 `select` (with a zero-based `index`), and `scroll`
 (with logical `x` and `y` offsets). Read the tree again after each action. The tree omits text-field values and the

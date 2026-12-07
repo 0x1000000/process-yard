@@ -16,4 +16,11 @@ public interface IProcessRunner
         Action<OutputStream, string> output,
         CancellationToken cancellationToken)
         => this.LaunchAsync(launch, () => started(null), output, cancellationToken);
+
+    Task<int> LaunchWithInputAsync(
+        Launch launch,
+        Action<int?, Func<string, CancellationToken, Task<bool>>?> started,
+        Action<OutputStream, string> output,
+        CancellationToken cancellationToken)
+        => this.LaunchWithProcessIdAsync(launch, id => started(id, null), output, cancellationToken);
 }

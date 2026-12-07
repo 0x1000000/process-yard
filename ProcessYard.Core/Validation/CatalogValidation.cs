@@ -240,6 +240,11 @@ public static partial class CatalogValidation
                 Error(field + ".shutdown", "Unsupported shutdown behavior.");
             }
 
+            if (launch.Shutdown == ShutdownMode.SendStdinLine && !IsValidExitCommand(launch.ExitCommand))
+            {
+                Error(field + ".exitCommand", "Enter a non-blank exit command on one line.");
+            }
+
             var startupFields = launch.StartupKeyword is not null || launch.StartupTimeoutSeconds is not null;
             var cycleFields = launch.Success is not null || launch.Error is not null || launch.Processing is not null;
             var monitoring = launch.EffectiveMonitoring;
@@ -306,6 +311,9 @@ public static partial class CatalogValidation
 
     private static bool ValidMarker(Marker? marker) => marker is not null &&
                                                        !string.IsNullOrWhiteSpace(marker.Text) && Enum.IsDefined(marker.Stream);
+
+    public static bool IsValidExitCommand(string? command)
+        => !string.IsNullOrWhiteSpace(command) && command.AsSpan().IndexOfAny('\r', '\n', '\0') < 0;
 
     public static bool IsValidId(string id) => IdPattern().IsMatch(id);
 
