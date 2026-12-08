@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <ItemGroup>
         <InternalsVisibleTo Include="process-yard"/>
+        <InternalsVisibleTo Include="ProcessYard.Automation"/>
         <InternalsVisibleTo Include="ProcessYard.Core.Tests"/>
+        <InternalsVisibleTo Include="ProcessYard.Windows"/>
         <InternalsVisibleTo Include="ProcessYard.Windows.IntegrationTests"/>
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.0"/>
     </ItemGroup>

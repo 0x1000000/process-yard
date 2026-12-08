@@ -31,6 +31,15 @@ switch (args)
         return File.Exists(failureGate) ? 1 : 0;
     case [ConsoleBreak.HelperSwitch, var processId]:
         return ConsoleBreak.RunHelper(processId);
+    case ["hold-options", .. var options]:
+        foreach (var value in options)
+        {
+            Console.WriteLine($"argument:{value}");
+        }
+
+        Console.WriteLine($"environment:{Environment.GetEnvironmentVariable("PROCESS_YARD_FIXTURE_VALUE")}");
+        Console.WriteLine("READY");
+        return Console.ReadLine() == "exit" ? 0 : 1;
     case ["echo", var code, .. var values]:
         foreach (var value in values)
         {

@@ -157,9 +157,7 @@ public sealed class WindowsProcessRunner : IProcessRunner
         CancellationToken cancellationToken)
     {
         var executable = launch.Executable ?? throw new InvalidOperationException("Executable is required.");
-        var extension = Path.GetExtension(executable);
-        var batch = extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase) ||
-                    extension.Equals(".bat", StringComparison.OrdinalIgnoreCase);
+        var batch = BatchLaunch.IsBatchFile(executable);
         var start = CreateStartInfo(
             batch ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : executable,
             launch.WorkingDirectory,
@@ -186,9 +184,9 @@ public sealed class WindowsProcessRunner : IProcessRunner
 
             void AppendBatchArgument(string argument)
             {
-                if (argument.IndexOfAny(['"', '\0', '\r', '\n']) >= 0)
+                if (!BatchLaunch.IsValidArgument(argument))
                 {
-                    throw new ArgumentException("Batch arguments cannot contain quotes, NUL, or line breaks.");
+                    throw new ArgumentException(BatchLaunch.InvalidArgument);
                 }
 
                 var key = $"ProcessYardBatch_{Guid.NewGuid():N}";

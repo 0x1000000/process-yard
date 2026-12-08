@@ -409,10 +409,17 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             expectedSource
         );
 
-    public async Task<WorkResult> StartAsync(string id)
+    public Task<WorkResult> StartAsync(string id) => this.StartAsync(id, null);
+
+    internal async Task<WorkResult> StartAsync(string id, RunOptions? options)
     {
         var topology = new CatalogTopology(this.catalog.Current);
-        var occurrence = topology.IndividualStart(id);
+        var occurrence = topology.IndividualStart(id) with { Options = options };
+        if (options?.Validate(occurrence.Target) is { } error)
+        {
+            return new(false, error);
+        }
+
         this._logger?.LogInformation("Start requested for {TargetId}", occurrence.Target.Id);
         var result = await this.StartBranchAsync(new(false, [], occurrence), occurrence.Prerequisites.IsEmpty ? null : topology);
         return result.IsEmpty ? new(false, "Start was cancelled.") : result[^1].Result;
@@ -475,10 +482,17 @@ public sealed partial class RuntimeManager : IAsyncDisposable
         }
     }
 
-    public async Task<WorkResult> RestartAsync(string id)
+    public Task<WorkResult> RestartAsync(string id) => this.RestartAsync(id, null);
+
+    internal async Task<WorkResult> RestartAsync(string id, RunOptions? options)
     {
         var topology = new CatalogTopology(this.catalog.Current);
-        var occurrence = topology.IndividualStart(id);
+        var occurrence = topology.IndividualStart(id) with { Options = options };
+        if (options?.Validate(occurrence.Target) is { } error)
+        {
+            return new(false, error);
+        }
+
         this._logger?.LogInformation("Restart requested for {TargetId}", occurrence.Target.Id);
         var targetId = Key(occurrence.Target);
         using var cancellation = new CancellationTokenSource();
@@ -896,7 +910,12 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                     {
                         branch = new(
                             false,
-                            [.. peers.Select(static peer => new StartBranch(false, [], peer.Work)), branch],
+                            [
+                                .. peers.Select(static peer => new StartBranch(
+                                    false, [], peer.Work with { Options = peer.Run.Occurrence.Options }
+                                )),
+                                branch
+                            ],
                             null
                         );
                     }
@@ -1167,10 +1186,13 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             try
             {
                 this._logger?.LogDebug("Dispatching managed launch for {TargetId}", entry.Id);
+                var arguments = run.Occurrence.Options?.AdditionalArguments is { IsEmpty: false } additionalArguments
+                    ? (launch.Arguments.IsDefault ? additionalArguments : launch.Arguments.AddRange(additionalArguments))
+                    : launch.Arguments;
                 exit = await this.runner.LaunchWithInputAsync(
                     this.catalog.ResolveLaunch(
                         entry.Id,
-                        launch with { Environment = run.Occurrence.ApplyEnvironment(launch.Environment) }
+                        launch with { Arguments = arguments, Environment = run.Occurrence.ApplyEnvironment(launch.Environment) }
                     ),
                     (processId, writeInput) =>
                     {

@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using ProcessYard.Core.Runtime;
 
 namespace ProcessYard.Core;
 
@@ -8,10 +9,15 @@ public sealed record StartOccurrence(Entry Occurrence, Entry Target, ImmutableAr
 
     internal ImmutableDictionary<string, string>? GroupEnvironment { get; init; }
 
+    internal RunOptions? Options { get; init; }
+
     internal ImmutableDictionary<string, string>? ApplyEnvironment(ImmutableDictionary<string, string>? environment)
-        => this.GroupEnvironment is { } inherited && environment is not null
+    {
+        var configured = this.GroupEnvironment is { } inherited && environment is not null
             ? inherited.SetItems(environment)
             : environment ?? this.GroupEnvironment;
+        return this.Options?.ApplyEnvironment(configured) ?? configured;
+    }
 }
 
 public sealed record StartBranch(bool Parallel, ImmutableArray<StartBranch> Children, StartOccurrence? Work);

@@ -320,7 +320,12 @@ public sealed class LinkedGroupFileTests
         await using var session = await ManagerSession.OpenAsync(temporary.Profile, new WindowsProcessRunner());
         await session.Catalog.AddGroupFileAsync(path, permanent: false);
         var deadline = TimeSpan.FromSeconds(20);
-        Assert.True((await session.Runtime.StartAsync(applicationId).WaitAsync(deadline)).Succeeded);
+        var options = new RunOptions(
+            ImmutableDictionary.Create<string, string>(StringComparer.OrdinalIgnoreCase)
+                .Add(CatalogStore.ConfigDirectoryVariable.ToLowerInvariant(), "requested"),
+            []
+        );
+        Assert.True((await session.Runtime.StartAsync(applicationId, options).WaitAsync(deadline)).Succeeded);
         Assert.Equal(directory, (await File.ReadAllTextAsync(Path.Combine(directory, "preparation.txt"))).Trim());
         var lines = session.Runtime.ReadOutput(applicationId, "launch")!.Entries.Select(static line => line.Text).ToArray();
         Assert.Equal($"directory:{directory}", lines[0]);

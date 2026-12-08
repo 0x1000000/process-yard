@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using ModelContextProtocol;
 using System.Text.Json.Serialization;
@@ -133,9 +134,9 @@ internal static partial class CatalogTools
                     var definitionCall = DefinitionTools.Handles(call?.Name) || call?.Name == GroupFileTools.AddTool.Name;
                     var requestId = request.JsonRpcRequest.Id.ToString();
                     var omitArguments = definitionCall || call?.Name == RuntimeTools.SendAppInputTool;
-                    var arguments = omitArguments || log is null || request.JsonRpcRequest.Params is not { } raw
+                    var arguments = omitArguments || log is null
                         ? null
-                        : raw["arguments"]?.ToJsonString();
+                        : LoggedArguments(toolName, call?.Arguments, request.JsonRpcRequest.Params?["arguments"]);
                     try
                     {
                         var result = await InvokeAsync(call, cancellationToken);
@@ -265,6 +266,34 @@ internal static partial class CatalogTools
 
     public static CatalogObservation? Get(ManagedApplications applications, string? id)
         => applications.Get(id) is { } row ? Observe(row, applications) : null;
+
+    private static string? LoggedArguments(
+        string tool,
+        IDictionary<string, JsonElement>? arguments,
+        JsonNode? rawArguments)
+    {
+        if (tool is not (RuntimeTools.StartTool or RuntimeTools.RestartTool))
+        {
+            return rawArguments?.ToJsonString();
+        }
+
+        if (arguments is null)
+        {
+            return null;
+        }
+
+        // Keep lifecycle diagnostics without retaining environment values or command-line arguments.
+        var logged = new JsonObject();
+        foreach (var (name, value) in arguments)
+        {
+            if (name is AutomationParameterNames.Id or AutomationParameterNames.Wait)
+            {
+                logged.Add(name, JsonNode.Parse(value.GetRawText()));
+            }
+        }
+
+        return logged.ToJsonString();
+    }
 
     private static string SerializeResult<T>(T result) => JsonSerializer.Serialize(
         result,

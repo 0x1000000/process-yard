@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -13,9 +15,11 @@ internal static class RuntimeTools
     internal const string SendAppInputTool = "send_app_input";
     private const string WaitForOutputTool = "wait_for_output";
     private const string TextParameter = "text";
-    private const string StartTool = "start_managed_app";
+    internal const string StartTool = "start_managed_app";
     private const string StopTool = "stop_managed_app";
-    private const string RestartTool = "restart_managed_app";
+    internal const string RestartTool = "restart_managed_app";
+    internal const string EnvironmentParameter = "environment";
+    internal const string AdditionalArgumentsParameter = "additionalArguments";
     private const string GetStepOutputTool = "get_step_output";
     private const string ClearStepOutputTool = "clear_step_output";
     private const string GetLogOutputTool = "get_log_output";
@@ -36,6 +40,12 @@ internal static class RuntimeTools
     private const int MaxWaitSeconds = 2_147_483;
 
     private static readonly string ActionWaitSchema = "{" + AutomationToolSchemas.WaitProperty + "}";
+
+    private static readonly string LaunchActionSchema = $$$"""
+        { {{{AutomationToolSchemas.WaitProperty}}},
+          "{{{EnvironmentParameter}}}":{"type":"object","additionalProperties":{"type":"string"},"description":"Per-run environment overrides for the application and its own scripts."},
+          "{{{AdditionalArgumentsParameter}}}":{"type":"array","items":{"type":"string"},"description":"Arguments appended to the configured main launch arguments."} }
+        """;
 
     private static readonly string RegexSchema = FormattableString.Invariant(
         $$$"""{"type":"string","maxLength":{{{OutputRegex.MaxPatternCharacters}}},"description":"{{{OutputRegex.DialectDescription}}}"}"""
@@ -58,9 +68,9 @@ internal static class RuntimeTools
             TextParameter,
             TimeoutSecondsParameter
         ),
-        Create(StartTool, "Start an application or link.", ActionWaitSchema),
+        Create(StartTool, "Start an application or link.", LaunchActionSchema),
         Create(StopTool, "Stop an application or link.", ActionWaitSchema),
-        Create(RestartTool, "Restart an application or link.", ActionWaitSchema),
+        Create(RestartTool, "Restart an application or link.", LaunchActionSchema),
         Create(
             GetStepOutputTool,
             "Read a page of retained preparation, launch, or cleanup step output. With lineRegex, scan from oldest to newest and return each matching line once. Continue with nextAfterSequence as afterSequence and newestSequence as throughSequence. An empty page can include a continuation cursor.",
@@ -172,9 +182,16 @@ internal static class RuntimeTools
             switch (call.Name)
             {
                 case StartTool:
-                    return await RunAsync(() => runtime.StartAsync(id));
                 case RestartTool:
-                    return await RunAsync(() => runtime.RestartAsync(id));
+                    if (!TryReadRunOptions(arguments, out var options, out var invalidOptions))
+                    {
+                        return CatalogTools.Result(invalidOptions, true);
+                    }
+
+                    return await RunAsync(
+                        () => call.Name == StartTool ? runtime.StartAsync(id, options) : runtime.RestartAsync(id, options),
+                        observeImmediateFailure: options is not null
+                    );
                 case StopTool:
                     return await RunAsync(async () =>
                         {
@@ -384,7 +401,7 @@ internal static class RuntimeTools
                 : throw new ArgumentException($"{name} must be an integer between {minimum} and {maximum}.");
         }
 
-        async Task<CallToolResult> RunAsync(Func<Task<WorkResult>> command)
+        async Task<CallToolResult> RunAsync(Func<Task<WorkResult>> command, bool observeImmediateFailure = false)
         {
             var wait = Number(AutomationParameterNames.Wait, int.MaxValue) ?? AutomationDefaults.WaitSeconds;
             var operation = command();
@@ -400,6 +417,11 @@ internal static class RuntimeTools
                     // The runtime owns the accepted action.
                 }
             }
+            else if (observeImmediateFailure && operation.IsCompletedSuccessfully && operation.Result is { Succeeded: false } failure)
+            {
+                // Report preflight failures even when the caller only asked for submission.
+                result = failure;
+            }
 
             return CatalogTools.Result(
                 JsonSerializer.Serialize(
@@ -409,6 +431,66 @@ internal static class RuntimeTools
                 result is { Succeeded: false }
             );
         }
+    }
+
+    private static bool TryReadRunOptions(
+        IDictionary<string, JsonElement> arguments,
+        out RunOptions? options,
+        [NotNullWhen(false)] out string? error)
+    {
+        options = null;
+        error = null;
+        var environment = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (arguments.TryGetValue(EnvironmentParameter, out var variables))
+        {
+            if (variables.ValueKind != JsonValueKind.Object)
+            {
+                error = "environment must be an object with string values.";
+                return false;
+            }
+
+            foreach (var variable in variables.EnumerateObject())
+            {
+                if (!TryAddVariable(variable, environment))
+                {
+                    error = "environment requires unique nonempty names without '=' or NUL, and string values without NUL.";
+                    return false;
+                }
+            }
+        }
+
+        var additionalArguments = ImmutableArray.CreateBuilder<string>();
+        if (arguments.TryGetValue(AdditionalArgumentsParameter, out var supplied))
+        {
+            if (supplied.ValueKind != JsonValueKind.Array)
+            {
+                error = "additionalArguments must be an array of strings.";
+                return false;
+            }
+
+            foreach (var item in supplied.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String || item.GetString() is not { } value || value.Contains('\0'))
+                {
+                    error = "additionalArguments must contain only strings without NUL.";
+                    return false;
+                }
+
+                additionalArguments.Add(value);
+            }
+        }
+
+        if (environment.Count != 0 || additionalArguments.Count != 0)
+        {
+            options = new(environment.ToImmutable(), additionalArguments.ToImmutable());
+        }
+
+        return true;
+
+        static bool TryAddVariable(JsonProperty variable, ImmutableDictionary<string, string>.Builder environment)
+            => variable.Name.Length != 0 && variable.Name.AsSpan().IndexOfAny('=', '\0') < 0 &&
+               variable.Value.ValueKind == JsonValueKind.String && variable.Value.GetString() is { } value &&
+               !value.Contains('\0') && environment.TryAdd(variable.Name, value);
     }
 
     private static CallToolResult MissingStep() => CatalogTools.Result("Application step was not found.", true);

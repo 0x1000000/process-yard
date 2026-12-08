@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json.Nodes;
@@ -8,6 +9,106 @@ namespace ProcessYard.Windows.IntegrationTests;
 
 public sealed class PlaygroundTests
 {
+    private const string FixtureEnvironment = "PROCESS_YARD_FIXTURE_VALUE";
+
+    [Fact]
+    public async Task AppliesMcpOptionsOnlyToTheRequestedRun()
+    {
+        await using var playground = await PlaygroundSession.OpenAsync();
+        var executable = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Console", "ProcessYard.TestConsole.exe");
+        var groupEnvironment = ImmutableDictionary<string, string>.Empty.Add(FixtureEnvironment, "group");
+        var savedEnvironment = groupEnvironment.SetItem(FixtureEnvironment, "saved");
+        var launch = new Launch(
+            "launch", "Launch", executable, ["hold-options", "saved argument"], Environment: savedEnvironment,
+            Monitoring: MonitoringMode.StartupReadiness, StartupKeyword: new("READY"), StartupTimeoutSeconds: 10
+        ) { EnableStandardInput = true };
+        var preparation = new Preparation("prepare", "Prepare", $"Write-Output $env:{FixtureEnvironment}");
+        var cleanup = preparation with { Id = "cleanup", Name = "Cleanup" };
+        await playground.Store.CommitAsync(document => document with
+        {
+            Groups = [.. document.Groups, new Group("options", "Options", null,
+                [preparation with { Id = "shared", Environment = groupEnvironment }]) { Environment = groupEnvironment }],
+            Applications = [.. document.Applications,
+                new Entry("options-app", "Options app", null, new("options"), [preparation],
+                    LaunchStep: launch, CleanupSteps: [cleanup]),
+                new Entry("options-link", null, "options-app", new("options"), []),
+                new Entry("options-peer", "Options peer", null, new("options"), [],
+                    LaunchStep: launch with { Arguments = default }),
+                new Entry("options-script", "Options script", null, null, [preparation], RunApplication: false),
+                new Entry("options-batch", "Options batch", null, null, [],
+                    LaunchStep: launch with { Executable = playground.PathTo("options.cmd"), Arguments = [] })]
+        });
+        var saved = playground.Store.Current;
+
+        var discovery = await playground.DiscoverAsync();
+        foreach (var name in new[] { "start_managed_app", "restart_managed_app" })
+        {
+            var schema = Assert.Single(discovery["tools"]!.AsArray(), tool => Text(tool!, "name") == name)!["inputSchema"]!;
+            Assert.Equal("string", Text(schema["properties"]!["environment"]!["additionalProperties"]!, "type"));
+            Assert.Equal("string", Text(schema["properties"]!["additionalArguments"]!["items"]!, "type"));
+        }
+
+        await playground.CallAsync("start_managed_app",
+            """{"id":"options-peer","environment":{"PROCESS_YARD_FIXTURE_VALUE":"peer"},"additionalArguments":["hold-options","peer argument"]}""");
+        var peerBefore = await SnapshotAsync("options-peer");
+        await playground.CallAsync("start_managed_app",
+            """{"id":"options-link","environment":{"process_yard_fixture_value":"request-value"},"additionalArguments":["two words","quoted \"value\"",""]}""");
+
+        Assert.Equal(["argument:saved argument", "argument:two words", "argument:quoted \"value\"", "argument:",
+            "environment:request-value", "READY"], await LinesAsync("options-app", "launch"));
+        Assert.Equal(["request-value"], await LinesAsync("options-app", "prepare"));
+        Assert.Equal(["group"], await LinesAsync("options-link", "options:shared"));
+        Assert.Equal(["argument:peer argument", "environment:peer", "READY"], await LinesAsync("options-peer", "launch"));
+        Assert.True(Sequence(await SnapshotAsync("options-peer")) > Sequence(peerBefore));
+
+        var running = await SnapshotAsync("options-app");
+        await playground.CallAsync("restart_managed_app",
+            """{"id":"options-link","wait":0,"environment":{"PROCESS_YARD_FIXTURE_VALUE":"reject-value"},"additionalArguments":["rejected\u0000argument"]}""", error: true);
+        await playground.CallAsync("restart_managed_app",
+            """{"id":"options-link","wait":0,"environment":{"SECRET":["reject-value"]}}""", error: true);
+        Assert.True(JsonNode.DeepEquals(running, await SnapshotAsync("options-app")));
+        await playground.CallAsync("start_managed_app",
+            """{"id":"options-batch","wait":0,"additionalArguments":["batch\"quote"]}""", error: true);
+        await playground.CallAsync("start_managed_app",
+            """{"id":"options-script","wait":0,"additionalArguments":["unsupported"]}""", error: true);
+        await playground.CallAsync("start_managed_app",
+            """{"id":"options-script","environment":{"PROCESS_YARD_FIXTURE_VALUE":"script-value"}}""");
+        Assert.Equal(["script-value"], await LinesAsync("options-script", "prepare"));
+
+        await playground.CallAsync("send_app_input", """{"id":"options-app","text":"exit"}""");
+        Assert.Equal("Matched", Text(await WaitAsync(playground, "options-app", "Completed", Sequence(running)), "outcome"));
+        Assert.Equal(["request-value"], await LinesAsync("options-app", "cleanup"));
+        await playground.CallAsync("restart_managed_app",
+            """{"id":"options-link","environment":{"PROCESS_YARD_FIXTURE_VALUE":""},"additionalArguments":["restart argument"]}""");
+        Assert.Equal(["argument:saved argument", "argument:restart argument", "environment:", "READY"],
+            await LinesAsync("options-app", "launch"));
+        await playground.CallAsync("restart_managed_app", """{"id":"options-link"}""");
+        Assert.Equal(["argument:saved argument", "environment:saved", "READY"], await LinesAsync("options-app", "launch"));
+        Assert.Same(saved, playground.Store.Current);
+
+        var loggedCalls = playground.Diagnostics.Read().Where(static entry => entry.Tool is "start_managed_app" or "restart_managed_app");
+        Assert.Equal(9, loggedCalls.Count());
+        Assert.All(loggedCalls, static entry =>
+        {
+            var arguments = JsonNode.Parse(entry.Arguments!)!;
+            Assert.False(arguments.AsObject().ContainsKey("environment"));
+            Assert.False(arguments.AsObject().ContainsKey("additionalArguments"));
+            Assert.DoesNotContain("reject-value", entry.Result, StringComparison.Ordinal);
+            Assert.DoesNotContain("rejected", entry.Result, StringComparison.Ordinal);
+            Assert.DoesNotContain("script-value", entry.Result, StringComparison.Ordinal);
+        });
+
+        async Task<JsonNode> SnapshotAsync(string id)
+            => (await playground.CallAsync("get_managed_app", $$"""{"id":"{{id}}"}"""))["runtime"]!;
+
+        async Task<string[]> LinesAsync(string id, string step)
+        {
+            var output = await playground.CallAsync("get_step_output", $$"""{"id":"{{id}}","stepId":"{{step}}"}""");
+            return output["entries"]!.AsArray().Where(static entry => Text(entry!, "stream") == "Stdout")
+                .Select(static entry => entry!["text"]!.GetValue<string>()).ToArray();
+        }
+    }
+
     [Fact]
     public async Task RunsReadinessBuildAndLogScenariosThroughMcp()
     {
