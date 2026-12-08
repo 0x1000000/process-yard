@@ -57,6 +57,8 @@ internal static class Program
         using var desktopMutex = TryClaimDesktop(mutexName);
         if (desktopMutex is null)
         {
+            // Avalonia has not started yet, so use a native Windows dialog.
+            StartupMessageBox.ShowInformation("ProcessYard", "ProcessYard is already running.");
             return 0;
         }
 

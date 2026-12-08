@@ -8,7 +8,7 @@ Configure how your applications are prepared, launched, monitored, and stopped o
 
 The built-in **Model Context Protocol (MCP) server** lets coding agents create and configure applications as well as run them. Watch your agent set up a development stack, start its services, investigate failures, and verify its changes - all from the same desktop dashboard you use yourself.
 
-![ProcessYard dashboard showing multiple running services and a frontend rebuilding in watch mode](docs/screenshots/processyard-watch-mode.png)
+![ProcessYard dashboard showing running services and the React frontend watch console](docs/screenshots/processyard-watch-mode.png)
 
 *Multiple services running together, with live output and continuous build monitoring.*
 
@@ -110,6 +110,10 @@ Consider a project with a backend API, a frontend development server, and a back
 
 **Readiness timeout.** If the API does not print its readiness marker before the configured deadline, ProcessYard reports a startup timeout and can continue to the next application in the startup order.
 
+![Catalog API console showing the Waiting for readiness keyword message and the Awaiting startup keyword status](docs/screenshots/04-api-starting.png)
+
+*Catalog API is still loading its fixtures. ProcessYard waits for `Listening on` on stdout before marking the API as running.*
+
 Applications and groups can also be excluded from parent lifecycle actions when they need to be managed independently.
 
 ![Running storefront development stack with a frontend watcher and nested backend group](docs/screenshots/06-storefront-running.png)
@@ -139,6 +143,10 @@ The `dev` script starts Vite's Node.js development server. It stays running and 
 For a frontend toolchain that reports compilation start, success, and failure, configure continuous monitoring with the corresponding output markers. For example, a React project using a Webpack-based development server may emit `Compiling...`, `Compiled successfully`, and `Failed to compile`. Use the actual output of your toolchain rather than assuming every React development server emits these markers. Vite's ordinary hot-update messages alone do not establish that a full build or type check succeeded.
 
 An agent can inspect the next compilation result, investigate errors, and make further changes without restarting the frontend server. For Vite projects, it can also run a separately configured build or type-check task when stronger validation is needed.
+
+![ProcessYard showing a webpack compile error in Storefront Frontend and the Waiting after failure status](docs/screenshots/10-watch-error.png)
+
+In this example, webpack reports that `src/App.jsx` imports a missing `./ProductCard` module. A connected coding agent can call ProcessYard's MCP tool `get_step_output` for the frontend's launch step to read the same compiler diagnostic. The watcher stays active and rebuilds when the agent fixes the import.
 
 ## Lifecycle automation
 

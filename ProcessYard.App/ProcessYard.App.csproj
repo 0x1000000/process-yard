@@ -3,7 +3,7 @@
         <OutputType>WinExe</OutputType>
         <AssemblyName>process-yard</AssemblyName>
         <RootNamespace>ProcessYard.App</RootNamespace>
-        <Version>1.0.0</Version>
+        <Version>0.1.0</Version>
         <Authors>Dmitrii Tikhonov</Authors>
         <Description>Windows desktop process orchestrator for humans and AI agents. Automate application lifecycles, monitor console output and logs, manage interactive CLI sessions, and let AI agents configure and control processes through MCP.</Description>
         <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
