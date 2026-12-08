@@ -258,6 +258,7 @@ internal sealed partial class DesktopApp(
             TrayIcon.SetIcons(this, new TrayIcons { tray });
             shell.AppsButton.Click += async (_, _) => await ExecuteWorkspaceActionAsync(WorkspaceActionId.OpenApplications);
             shell.SettingsButton.Click += async (_, _) => await ExecuteWorkspaceActionAsync(WorkspaceActionId.OpenSettings);
+            shell.AboutButton.Click += async (_, _) => await ExecuteWorkspaceActionAsync(WorkspaceActionId.OpenAbout);
 
             async Task OpenAppsAsync()
             {
@@ -276,6 +277,14 @@ internal sealed partial class DesktopApp(
 
                 var fromSettings = shell.Page is SettingsPage;
                 this.ShowPage(create(), settings: fromSettings, returnTo: fromSettings ? OpenSettingsAsync : null);
+            }
+
+            async Task OpenAboutAsync()
+            {
+                if (shell.Page is not AboutPage && await this.CanLeavePageAsync())
+                {
+                    this.ShowPage(new AboutPage());
+                }
             }
 
             async Task OpenSettingsAsync()
@@ -437,6 +446,7 @@ internal sealed partial class DesktopApp(
                     },
                     WorkspaceActionId.OpenApplications => OpenAppsAsync,
                     WorkspaceActionId.OpenSettings => OpenSettingsAsync,
+                    WorkspaceActionId.OpenAbout => OpenAboutAsync,
                     WorkspaceActionId.ToggleLifecycleNotifications => () =>
                     {
                         SetNotifications(!this._preferences.Notifications);
@@ -597,14 +607,14 @@ internal sealed partial class DesktopApp(
     private void ShowDashboard()
     {
         this._shell!.Page = this._dashboard;
-        this._shell.SelectSettings(false);
+        this._shell.UpdateNavigationSelection(false);
     }
 
     private void ShowPage(WorkspacePage page, bool settings = false, Func<Task>? returnTo = null)
     {
         var shell = this._shell!;
         shell.Page = page;
-        shell.SelectSettings(settings);
+        shell.UpdateNavigationSelection(settings);
         page.Completed += async saved =>
         {
             if (ReferenceEquals(shell.Page, page) && (saved || await this.CanLeavePageAsync()))

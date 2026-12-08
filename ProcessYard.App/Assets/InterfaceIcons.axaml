@@ -169,6 +169,25 @@
     <ControlTheme x:Key="FolderUpIcon" TargetType="ContentControl" BasedOn="{StaticResource FolderIcon}">
         <Setter Property="Content" Value="{StaticResource FolderUpMark}" />
     </ControlTheme>
+    <ControlTheme x:Key="InfoIcon" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource YardAccent}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Viewbox Width="18" Height="18" IsHitTestVisible="False">
+                    <Canvas Width="24" Height="24">
+                        <Ellipse Canvas.Left="3" Canvas.Top="3" Width="18" Height="18"
+                                 Fill="{TemplateBinding Foreground}" Opacity="0.18" />
+                        <Ellipse Canvas.Left="3" Canvas.Top="3" Width="18" Height="18"
+                                 Stroke="{TemplateBinding Foreground}" StrokeThickness="2" />
+                        <Path Data="M12 11.5V16" Stroke="{TemplateBinding Foreground}" StrokeThickness="2"
+                              StrokeLineCap="Round" />
+                        <Ellipse Canvas.Left="11" Canvas.Top="7" Width="2" Height="2"
+                                 Fill="{TemplateBinding Foreground}" />
+                    </Canvas>
+                </Viewbox>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
     <ControlTheme x:Key="LinkIcon" TargetType="ContentControl">
         <Setter Property="Template">
             <ControlTemplate>

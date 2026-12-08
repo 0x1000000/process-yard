@@ -5,6 +5,7 @@ internal enum WorkspaceActionId
     ShowWindow,
     OpenApplications,
     OpenSettings,
+    OpenAbout,
     ToggleLifecycleNotifications,
     Exit
 }

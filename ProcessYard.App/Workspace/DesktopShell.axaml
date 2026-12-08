@@ -4,20 +4,28 @@
     <Grid RowDefinitions="*,Auto">
         <Grid x:Name="ShellContent" ColumnDefinitions="72,*">
             <Border Classes="rail">
-                <StackPanel Margin="8,14" Spacing="8">
-                    <Button x:Name="AppsButton" Classes="nav selected" AutomationProperties.Name="Apps">
+                <Grid Margin="8,14" RowDefinitions="Auto,*,Auto">
+                    <StackPanel Spacing="8">
+                        <Button x:Name="AppsButton" Classes="nav selected" AutomationProperties.Name="Apps">
+                            <StackPanel Spacing="5">
+                                <ContentControl Theme="{StaticResource Element4Icon}" />
+                                <TextBlock Text="Apps" HorizontalAlignment="Center" FontSize="12" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="SettingsButton" Classes="nav" AutomationProperties.Name="Settings">
+                            <StackPanel Spacing="5">
+                                <ContentControl Theme="{StaticResource Setting2Icon}" />
+                                <TextBlock Text="Settings" HorizontalAlignment="Center" FontSize="12" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                    <Button x:Name="AboutButton" Grid.Row="2" Classes="nav" AutomationProperties.Name="About">
                         <StackPanel Spacing="5">
-                            <ContentControl Theme="{StaticResource Element4Icon}" />
-                            <TextBlock Text="Apps" HorizontalAlignment="Center" FontSize="12" />
+                            <ContentControl Theme="{StaticResource InfoIcon}" />
+                            <TextBlock Text="About" HorizontalAlignment="Center" FontSize="12" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="SettingsButton" Classes="nav" AutomationProperties.Name="Settings">
-                        <StackPanel Spacing="5">
-                            <ContentControl Theme="{StaticResource Setting2Icon}" />
-                            <TextBlock Text="Settings" HorizontalAlignment="Center" FontSize="12" />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
+                </Grid>
             </Border>
             <ContentControl x:Name="Workspace" Grid.Column="1" HorizontalContentAlignment="Stretch"
                             VerticalContentAlignment="Stretch" />

@@ -14,6 +14,7 @@ internal sealed partial class DesktopShell : UserControl
         this.Footer.Content = footer;
         DesktopApp.SetCommandHint(this.AppsButton, "Browse apps and groups, run them, or inspect output.");
         DesktopApp.SetCommandHint(this.SettingsButton, "Manage catalog storage, local automation, and desktop preferences.");
+        DesktopApp.SetCommandHint(this.AboutButton, "View the ProcessYard version, project repository, and license.");
     }
 
     internal Control? Page
@@ -108,9 +109,11 @@ internal sealed partial class DesktopShell : UserControl
         }
     }
 
-    internal void SelectSettings(bool settings)
+    internal void UpdateNavigationSelection(bool settings)
     {
-        this.AppsButton.Classes.Set("selected", !settings);
+        var about = this.Page is AboutPage;
+        this.AppsButton.Classes.Set("selected", !settings && !about);
         this.SettingsButton.Classes.Set("selected", settings);
+        this.AboutButton.Classes.Set("selected", about);
     }
 }
