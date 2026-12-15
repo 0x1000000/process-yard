@@ -319,12 +319,12 @@ internal sealed partial class DesktopApp
 
         void OnCatalogChanged() => Dispatcher.UIThread.Post(() =>
             {
-                if (ReferenceEquals(this._dashboard, dashboard) && !ReferenceEquals(catalog, store!.Current))
+                if (ReferenceEquals(this.Navigation.Dashboard, dashboard) && !ReferenceEquals(catalog, store!.Current))
                 {
                     var expanded = expanders.Where(static pair => pair.Value.IsVisible)
                         .Select(static pair => pair.Key)
                         .ToHashSet();
-                    this.SetDashboard(this.BuildDashboard(window, store, applications, selection, expanded));
+                    this.Navigation.SetDashboard(this.BuildDashboard(window, store, applications, selection, expanded));
                 }
             }
         );
@@ -1127,7 +1127,7 @@ internal sealed partial class DesktopApp
                 await ChangeCatalogAsync(() => service.DeleteEntryAsync(
                         store,
                         entryId,
-                        message => this._shell!.ShowPromptAsync(
+                        message => this.Navigation.Shell.ShowPromptAsync(
                             "Delete definition",
                             DesktopApp.Text(message),
                             "Delete",
@@ -1165,7 +1165,7 @@ internal sealed partial class DesktopApp
                 await ChangeCatalogAsync(() => service.DeleteGroupAsync(
                         store,
                         group.Id,
-                        message => this._shell!.ShowPromptAsync(
+                        message => this.Navigation.Shell.ShowPromptAsync(
                             deleteGroupLabel,
                             DesktopApp.Text(message),
                             "Delete",
@@ -1291,7 +1291,8 @@ internal sealed partial class DesktopApp
             title.VerticalAlignment = VerticalAlignment.Center;
             var heading = WithAppUrl(title, openUrl);
             if (parentGroupId is not null &&
-                catalog?.Groups.FirstOrDefault(group => StringComparer.OrdinalIgnoreCase.Equals(group.Id, parentGroupId)) is { } parent)
+                catalog?.Groups.FirstOrDefault(group => StringComparer.OrdinalIgnoreCase.Equals(group.Id, parentGroupId)) is
+                    { } parent)
             {
                 const string folderUpIcon = "FolderUp";
                 var folderUp = new Button
@@ -1490,7 +1491,7 @@ internal sealed partial class DesktopApp
                                                   or System.Text.Json.JsonException)
             {
                 LogCatalogRejection(exception);
-                await this._shell!.ShowPromptAsync(
+                await this.Navigation.Shell.ShowPromptAsync(
                     "Catalog change failed",
                     DesktopApp.Text(exception.Message),
                     "Close",
@@ -1535,7 +1536,7 @@ internal sealed partial class DesktopApp
                 },
                 source
             );
-            this.ShowPage(dialog);
+            this.Navigation.ShowPage(dialog);
         }
 
         async Task EditApplicationAsync(Entry entry, string? originalId)
@@ -1563,7 +1564,7 @@ internal sealed partial class DesktopApp
                 store.GetGroupFile(ownerId) is null ? null : CatalogStore.ConfigDirectoryToken,
                 store.GetGroupFile(ownerId)?.Namespace
             );
-            this.ShowPage(dialog);
+            this.Navigation.ShowPage(dialog);
         }
 
         async Task EditLinkAsync(Entry link, string? originalId)
@@ -1589,7 +1590,7 @@ internal sealed partial class DesktopApp
                 },
                 store.GetGroupFile(ownerId)?.Namespace
             );
-            this.ShowPage(dialog);
+            this.Navigation.ShowPage(dialog);
         }
 
         string GroupIcon(Group group)
@@ -1627,7 +1628,7 @@ internal sealed partial class DesktopApp
                 {
                     Spacing = 8, Children = { new FieldLabel(choice, "Destination group", hint), choice }
                 };
-                var confirmed = await this._shell!.ShowPromptAsync(
+                var confirmed = await this.Navigation.Shell.ShowPromptAsync(
                     move ? "Move to group" : "Copy to group",
                     body,
                     move ? "Move" : "Copy",
@@ -1691,7 +1692,7 @@ internal sealed partial class DesktopApp
         {
             logging?.Factory.CreateLogger<DesktopApp>()
                 .LogWarning("Catalog operation interrupted because the linked file changed");
-            if (owner?.Runtime is { } runtime && await this._shell!.ShowPromptAsync(
+            if (owner?.Runtime is { } runtime && await this.Navigation.Shell.ShowPromptAsync(
                     "Group file changed",
                     DesktopApp.Text(changed.Message),
                     "Stop apps and reload",
@@ -1715,7 +1716,7 @@ internal sealed partial class DesktopApp
                     store,
                     source.RegistrationId,
                     action,
-                    path => this._shell!.ShowPromptAsync(
+                    path => this.Navigation.Shell.ShowPromptAsync(
                         reload ? "Reload linked group" : "Unlink group",
                         DesktopApp.Text(path),
                         reload ? "Stop apps and reload" : "Stop apps and unlink",
@@ -1775,7 +1776,7 @@ internal sealed partial class DesktopApp
             );
             body.Children.Add(pathRow);
             body.Children.Add(status);
-            if (await this._shell!.ShowPromptAsync(
+            if (await this.Navigation.Shell.ShowPromptAsync(
                     title,
                     body,
                     create ? "Create" : "Link",
@@ -1802,7 +1803,7 @@ internal sealed partial class DesktopApp
             {
                 if (create && File.Exists(path.Text!))
                 {
-                    if (await this._shell!.ShowPromptAsync(
+                    if (await this.Navigation.Shell.ShowPromptAsync(
                             "Group file already exists",
                             DesktopApp.Text(path.Text!),
                             "Link existing file",
@@ -1923,7 +1924,7 @@ internal sealed partial class DesktopApp
         }
 
         label.Text = RuntimeStatusLabels.ElapsedText(runtime, snapshot, runApplication) is { } elapsed
-            ? $"{text} · {elapsed}"
+            ? $"{text} В· {elapsed}"
             : text;
         label.Classes.Set("running", style == "running");
         label.Classes.Set("waiting", style == "waiting");

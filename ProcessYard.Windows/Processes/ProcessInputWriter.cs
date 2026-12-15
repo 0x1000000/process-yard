@@ -38,30 +38,31 @@ internal sealed class ProcessInputWriter(Stream input)
         // Anonymous Windows pipes use synchronous I/O. Keep the gate until the actual
         // write ends, even when the MCP caller has already stopped waiting for it.
         var write = Task.Run(() =>
-        {
-            try
             {
-                if (this._closed || (this._stopping && !exitCommand) || token.IsCancellationRequested)
+                try
+                {
+                    if (this._closed || (this._stopping && !exitCommand) || token.IsCancellationRequested)
+                    {
+                        return false;
+                    }
+
+                    input.Write(Encoding.UTF8.GetBytes(text + Environment.NewLine));
+                    return true;
+                }
+                catch (IOException)
                 {
                     return false;
                 }
-
-                input.Write(Encoding.UTF8.GetBytes(text + Environment.NewLine));
-                return true;
+                catch (ObjectDisposedException)
+                {
+                    return false;
+                }
+                finally
+                {
+                    this._writes.Release();
+                }
             }
-            catch (IOException)
-            {
-                return false;
-            }
-            catch (ObjectDisposedException)
-            {
-                return false;
-            }
-            finally
-            {
-                this._writes.Release();
-            }
-        });
+        );
 
         try
         {

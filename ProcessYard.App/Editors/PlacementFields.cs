@@ -10,8 +10,9 @@ internal sealed class PlacementFields : StackPanel
     private readonly CheckBox _include = new() { Content = "Include in folder actions" };
     private readonly CheckBox _parallel = new() { Content = "Allow parallel start" };
     private readonly CheckBox _ignore = new();
+    private readonly CheckBox? _autoStart;
 
-    internal PlacementFields(Catalog catalog, Placement? placement, string? groupId = null)
+    internal PlacementFields(Catalog catalog, Placement? placement, bool? autoStart, string? groupId = null)
     {
         placement ??= new();
         this.Spacing = EditFormSpacing.LabelSpacing;
@@ -75,7 +76,27 @@ internal sealed class PlacementFields : StackPanel
             )
         );
         this.Children.Add(FieldLabel.WithHelp(this._ignore, "Skip preparation from ancestor groups when starting this item."));
+
+        if (autoStart is { } enabled)
+        {
+            var topology = new CatalogTopology(catalog);
+            var check = new CheckBox { Content = "Auto Start", IsChecked = enabled };
+            this._autoStart = check;
+            this.Children.Add(FieldLabel.WithHelp(check, "Start this item when ProcessYard starts."));
+            this._parent.SelectionChanged += (_, _) => RefreshAutoStart();
+            this._include.IsCheckedChanged += (_, _) => RefreshAutoStart();
+            RefreshAutoStart();
+
+            void RefreshAutoStart()
+            {
+                var ancestor = topology.AutoStartAncestor(this.Value);
+                check.IsEnabled = ancestor is null;
+                check.Content = ancestor is null ? "Auto Start" : $"Auto Start (started by {ancestor.Name})";
+            }
+        }
     }
+
+    internal bool AutoStart => this._autoStart?.IsChecked == true;
 
     internal Placement Value => new(
         (this._parent.SelectedItem as Choice)?.Id,

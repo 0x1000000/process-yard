@@ -22,10 +22,7 @@ public sealed class WindowsProcessRunnerTests
             fixture,
             readsInput ? ["relay"] : ["hold", "ignore"],
             Shutdown: ShutdownMode.SendStdinLine
-        )
-        {
-            ExitCommand = "exit:" + finalLine
-        };
+        ) { ExitCommand = "exit:" + finalLine };
         using var stop = new CancellationTokenSource();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

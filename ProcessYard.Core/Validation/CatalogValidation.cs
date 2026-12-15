@@ -74,6 +74,11 @@ public static partial class CatalogValidation
             CheckPlacement(entry.GroupBehavior, field);
             if (entry.TargetId is { } target)
             {
+                if (entry.AutoStart)
+                {
+                    Error(field + ".autoStart", "Links cannot start automatically on their own.");
+                }
+
                 if (!entries.TryGetValue(target, out var targetEntry) || targetEntry.TargetId is not null)
                 {
                     Error(field + ".targetId", "Target must be an existing application.");

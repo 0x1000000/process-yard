@@ -453,7 +453,8 @@ public sealed class WindowsProcessRunner : IProcessRunner
 
                     await exited.WaitAsync(grace.Token);
                 }
-                catch (Exception exception) when (exception is Win32Exception or IOException or OperationCanceledException or TimeoutException)
+                catch (Exception exception) when (exception is Win32Exception or IOException or OperationCanceledException
+                                                      or TimeoutException)
                 {
                     this._logger?.LogWarning(
                         "Graceful console shutdown failed for PID {ProcessId}, terminating the process tree ({ErrorType}, {ErrorCode})",

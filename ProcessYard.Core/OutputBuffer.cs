@@ -31,7 +31,14 @@ internal sealed class OutputBuffer(string targetId, string stepId, int lineLimit
         lock (this._gate)
         {
             this._tail = null;
-            var line = new OutputLine(++this._sequence, timestamp, stream, targetId, stepId, text);
+            var line = new OutputLine(
+                ++this._sequence,
+                timestamp,
+                stream,
+                targetId,
+                stepId,
+                text
+            );
             this._lines.Enqueue(line);
             foreach (var waiter in this._waiters)
             {
@@ -51,7 +58,10 @@ internal sealed class OutputBuffer(string targetId, string stepId, int lineLimit
     }
 
     internal async Task<OutputWaitResult> WaitForLineAsync(
-        string text, long afterSequence, TimeSpan timeout, CancellationToken cancellationToken)
+        string text,
+        long afterSequence,
+        TimeSpan timeout,
+        CancellationToken cancellationToken)
     {
         var waiter = new LineWaiter(text, afterSequence);
         lock (this._gate)
@@ -151,11 +161,11 @@ internal sealed class OutputBuffer(string targetId, string stepId, int lineLimit
 
     private sealed class LineWaiter(string text, long afterSequence)
     {
-        internal TaskCompletionSource<OutputWaitResult> Completion { get; } =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource<OutputWaitResult> Completion { get; }
+            = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         internal bool Matches(OutputLine line)
             => line.Sequence > afterSequence && line.Stream is OutputStream.Stdout or OutputStream.Stderr &&
-                string.Equals(line.Text, text, StringComparison.Ordinal);
+               string.Equals(line.Text, text, StringComparison.Ordinal);
     }
 }

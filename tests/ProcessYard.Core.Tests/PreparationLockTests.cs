@@ -77,7 +77,10 @@ public sealed class PreparationLockTests
                 try
                 {
                     var ready = new[] { await runner.NextAsync(), await runner.NextAsync() };
-                    Assert.Equal(new[] { "free-lock", "setup" }, ready.Select(static run => run.Id).Order(StringComparer.Ordinal));
+                    Assert.Equal(
+                        new[] { "free-lock", "setup" },
+                        ready.Select(static run => run.Id).Order(StringComparer.Ordinal)
+                    );
                     AssertWaiting(runtime, second.Id, "DB");
 
                     foreach (var run in ready)
@@ -100,12 +103,7 @@ public sealed class PreparationLockTests
     [Fact]
     public async Task ParallelGroupPreparationReservesItsLockUntilAllGroupStepsFinish()
     {
-        var group = new Group(
-            "group",
-            "Group",
-            new(AllowParallelStart: true),
-            [Step("group-lock", "db"), Step("group-tail")]
-        );
+        var group = new Group("group", "Group", new(AllowParallelStart: true), [Step("group-lock", "db"), Step("group-tail")]);
         var child = App("child", group.Id, Step("child-step"));
         var first = App("first", null, Step("first-lock", "DB"));
         var second = App("second", null, Step("second-lock", "db"));

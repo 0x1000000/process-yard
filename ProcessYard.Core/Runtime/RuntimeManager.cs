@@ -253,7 +253,11 @@ public sealed partial class RuntimeManager : IAsyncDisposable
     }
 
     public Task<OutputWaitResult> WaitForOutputAsync(
-        string id, string text, long afterSequence, TimeSpan timeout, CancellationToken cancellationToken)
+        string id,
+        string text,
+        long afterSequence,
+        TimeSpan timeout,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         OutputBuffer? output;
@@ -262,8 +266,9 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             output = this.FindAppLaunch(id)?.Output;
         }
 
-        return output is null ? Task.FromResult(new OutputWaitResult(OutputWaitOutcome.Unavailable)) :
-            output.WaitForLineAsync(text, afterSequence, timeout, cancellationToken);
+        return output is null
+            ? Task.FromResult(new OutputWaitResult(OutputWaitOutcome.Unavailable))
+            : output.WaitForLineAsync(text, afterSequence, timeout, cancellationToken);
     }
 
     public OutputPage? ReadOutput(string id, string stepId, long? after = null, int limit = OutputReadLimits.DefaultStepLines)
@@ -912,8 +917,11 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                             false,
                             [
                                 .. peers.Select(static peer => new StartBranch(
-                                    false, [], peer.Work with { Options = peer.Run.Occurrence.Options }
-                                )),
+                                        false,
+                                        [],
+                                        peer.Work with { Options = peer.Run.Occurrence.Options }
+                                    )
+                                ),
                                 branch
                             ],
                             null
@@ -1179,6 +1187,7 @@ public sealed partial class RuntimeManager : IAsyncDisposable
                 launchRun = this.Capture(target, launch.Id, DateTimeOffset.UtcNow);
                 target.Launch = launchRun;
             }
+
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             Task timer = Task.CompletedTask;
             var processStarted = false;
@@ -1449,7 +1458,14 @@ public sealed partial class RuntimeManager : IAsyncDisposable
             string? failure;
             try
             {
-                (exitCode, failure) = await this.RunPreparationAsync(ownerId, scope, configured, execution, token, orderedRequest);
+                (exitCode, failure) = await this.RunPreparationAsync(
+                    ownerId,
+                    scope,
+                    configured,
+                    execution,
+                    token,
+                    orderedRequest
+                );
                 if (failure is null && exitCode is not (null or 0))
                 {
                     failure = $"{stepLabel} '{step.Name}' exited with code {exitCode}.";

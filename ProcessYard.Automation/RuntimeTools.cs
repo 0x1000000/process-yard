@@ -42,10 +42,10 @@ internal static class RuntimeTools
     private static readonly string ActionWaitSchema = "{" + AutomationToolSchemas.WaitProperty + "}";
 
     private static readonly string LaunchActionSchema = $$$"""
-        { {{{AutomationToolSchemas.WaitProperty}}},
-          "{{{EnvironmentParameter}}}":{"type":"object","additionalProperties":{"type":"string"},"description":"Per-run environment overrides for the application and its own scripts."},
-          "{{{AdditionalArgumentsParameter}}}":{"type":"array","items":{"type":"string"},"description":"Arguments appended to the configured main launch arguments."} }
-        """;
+                                                           { {{{AutomationToolSchemas.WaitProperty}}},
+                                                             "{{{EnvironmentParameter}}}":{"type":"object","additionalProperties":{"type":"string"},"description":"Per-run environment overrides for the application and its own scripts."},
+                                                             "{{{AdditionalArgumentsParameter}}}":{"type":"array","items":{"type":"string"},"description":"Arguments appended to the configured main launch arguments."} }
+                                                           """;
 
     private static readonly string RegexSchema = FormattableString.Invariant(
         $$$"""{"type":"string","maxLength":{{{OutputRegex.MaxPatternCharacters}}},"description":"{{{OutputRegex.DialectDescription}}}"}"""
@@ -132,9 +132,8 @@ internal static class RuntimeTools
 
         if (call.Name is SendAppInputTool or WaitForOutputTool)
         {
-            if (!arguments.TryGetValue(TextParameter, out var suppliedText) ||
-                suppliedText.ValueKind != JsonValueKind.String || suppliedText.GetString() is not { } text ||
-                text.Contains('\r') || text.Contains('\n'))
+            if (!arguments.TryGetValue(TextParameter, out var suppliedText) || suppliedText.ValueKind != JsonValueKind.String ||
+                suppliedText.GetString() is not { } text || text.Contains('\r') || text.Contains('\n'))
             {
                 return CatalogTools.Result("text must be a single line.", true);
             }
@@ -417,7 +416,8 @@ internal static class RuntimeTools
                     // The runtime owns the accepted action.
                 }
             }
-            else if (observeImmediateFailure && operation.IsCompletedSuccessfully && operation.Result is { Succeeded: false } failure)
+            else if (observeImmediateFailure && operation.IsCompletedSuccessfully &&
+                     operation.Result is { Succeeded: false } failure)
             {
                 // Report preflight failures even when the caller only asked for submission.
                 result = failure;
@@ -497,7 +497,10 @@ internal static class RuntimeTools
 
     private static Tool Create(string name, string description, string fields, params string[] required)
     {
-        var requiredFields = string.Join(",", required.Prepend(AutomationParameterNames.Id).Select(static field => $"\"{field}\""));
+        var requiredFields = string.Join(
+            ",",
+            required.Prepend(AutomationParameterNames.Id).Select(static field => $"\"{field}\"")
+        );
         var optionalProperties = fields.Length == 2 ? "" : "," + fields[1..^1];
         var schema = $$"""
                        {"type":"object","required":[{{requiredFields}}],"properties":{"{{AutomationParameterNames.Id}}":{"type":"string"}{{optionalProperties}}},"additionalProperties":false}

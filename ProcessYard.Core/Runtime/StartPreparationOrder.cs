@@ -3,8 +3,11 @@ namespace ProcessYard.Core.Runtime;
 internal sealed class StartPreparationOrder
 {
     private readonly Lock _groupGate = new();
-    private readonly Dictionary<string, List<(string OccurrenceId, PreparationLocks.Request Request)>> _groups
-        = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly Dictionary<string, List<(string OccurrenceId, PreparationLocks.Request Request)>> _groups = new(
+        StringComparer.OrdinalIgnoreCase
+    );
+
     private readonly Dictionary<string, Item> _items = new(StringComparer.OrdinalIgnoreCase);
 
     internal StartPreparationOrder(IEnumerable<StartOccurrence> occurrences)
@@ -101,8 +104,9 @@ internal sealed class StartPreparationOrder
                     continue;
                 }
 
-                var index = candidates.FindIndex(candidate =>
-                    StringComparer.OrdinalIgnoreCase.Equals(candidate.OccurrenceId, work.Occurrence.Id));
+                var index = candidates.FindIndex(candidate
+                    => StringComparer.OrdinalIgnoreCase.Equals(candidate.OccurrenceId, work.Occurrence.Id)
+                );
                 candidates[index].Request.Dispose();
                 candidates.RemoveAt(index);
                 if (candidates.Count == 0)

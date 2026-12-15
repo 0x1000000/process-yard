@@ -19,7 +19,7 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
         LinkedGroupFile? source) : this(
         "Group",
         group.Id,
-        new PlacementFields(catalog, group.GroupBehavior, group.Id),
+        new PlacementFields(catalog: catalog, placement: group.GroupBehavior, autoStart: group.AutoStart, groupId: group.Id),
         source?.Namespace,
         source?.RootId == group.Id
     )
@@ -106,6 +106,7 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
                         Name = name.Text?.Trim() ?? "",
                         Description = string.IsNullOrWhiteSpace(description.Text) ? null : description.Text.Trim(),
                         GroupBehavior = this._placement.Value,
+                        AutoStart = this._placement.AutoStart,
                         PreparationSteps = preparation.Read(),
                         Environment = variables
                     },
@@ -116,7 +117,7 @@ internal sealed class PlacementDefinitionPage : WorkspacePage
     }
 
     internal PlacementDefinitionPage(Catalog catalog, Entry link, Func<Entry, Task<string?>> save, string? groupNamespace = null)
-        : this("Link", link.Id, new PlacementFields(catalog, link.GroupBehavior), groupNamespace)
+        : this("Link", link.Id, new PlacementFields(catalog, link.GroupBehavior, null), groupNamespace)
     {
         this.AddIdField(this._fields, groupNamespace);
         this._fields.Children.Add(this._placement);

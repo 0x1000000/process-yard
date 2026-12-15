@@ -54,6 +54,54 @@ public sealed class CatalogTopology(Catalog catalog)
         return this.StartFolder(id is null ? null : this._groups[id].Id, false);
     }
 
+    public Group? AutoStartAncestor(Placement? placement)
+    {
+        while (placement is { IncludeInFolderActions: true, GroupId: { } id })
+        {
+            var group = this._groups[id];
+
+            if (group.AutoStart)
+            {
+                return group;
+            }
+
+            placement = group.GroupBehavior;
+        }
+
+        return null;
+    }
+
+    public IEnumerable<(string Id, bool IsGroup)> AutoStartItems()
+    {
+        return Visit(null);
+
+        IEnumerable<(string Id, bool IsGroup)> Visit(string? parent)
+        {
+            // The navigation tree shows applications before subgroups at each level.
+            foreach (var entry in this._entriesByParent[parent])
+            {
+                if (entry.AutoStart && entry.TargetId is null && this.AutoStartAncestor(entry.GroupBehavior) is null)
+                {
+                    yield return (entry.Id, false);
+                }
+            }
+
+            foreach (var group in this._groupsByParent[parent])
+            {
+                if (group.AutoStart && this.AutoStartAncestor(group.GroupBehavior) is null)
+                {
+                    yield return (group.Id, true);
+                }
+
+                // Detached descendants can still have independent startup commands.
+                foreach (var item in Visit(group.Id))
+                {
+                    yield return item;
+                }
+            }
+        }
+    }
+
     public ImmutableArray<Entry> FolderStopTargets(string? id, bool unconditional = false)
     {
         if (id is not null)

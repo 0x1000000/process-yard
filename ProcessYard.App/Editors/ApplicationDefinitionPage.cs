@@ -52,7 +52,7 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             required: false,
             multiline: true
         );
-        var placement = new PlacementFields(catalog, entry.GroupBehavior);
+        var placement = new PlacementFields(catalog, entry.GroupBehavior, entry.AutoStart);
         general.Children.Add(placement);
         var preparation = new PreparationFields(entry.PreparationSteps, defaultDirectory) { Margin = new Thickness(12) };
 
@@ -143,9 +143,10 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             "CtrlBreak sends a console break signal. CloseWindow asks the app's main window to close. Exit command sends a line to the process. ProcessYard can force the process to stop if it stays open."
         );
         shutdown.ItemTemplate = new FuncDataTemplate<Core.ShutdownMode>(static (mode, _) => new TextBlock
-        {
-            Text = mode == Core.ShutdownMode.SendStdinLine ? "Exit command" : mode.ToString()
-        });
+            {
+                Text = mode == Core.ShutdownMode.SendStdinLine ? "Exit command" : mode.ToString()
+            }
+        );
         var exitCommandFields = new StackPanel { Spacing = launchFields.Spacing };
         var exitCommand = Field(
             exitCommandFields,
@@ -162,7 +163,9 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             "None skips keyword checks. Startup readiness waits for the startup keyword. Continuous processing watches for processing, success, and failure markers while the app runs."
         );
         var enableStandardInput = new CheckBox { Content = "Enable stdin input", IsChecked = launch.EnableStandardInput };
-        launchFields.Children.Add(FieldLabel.WithHelp(enableStandardInput, "Allow MCP clients to send lines of text to this process."));
+        launchFields.Children.Add(
+            FieldLabel.WithHelp(enableStandardInput, "Allow MCP clients to send lines of text to this process.")
+        );
         var readinessFields = new StackPanel { Spacing = application.Spacing, Margin = EditFormSpacing.BeforeField };
         readinessFields.Children.Add(new TextBlock { Text = "Startup readiness", Classes = { "section-title" } });
         var timeout = Field(
@@ -475,6 +478,7 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
                     Description = Optional(description),
                     Url = Optional(url),
                     GroupBehavior = placement.Value,
+                    AutoStart = placement.AutoStart,
                     PreparationSteps = steps,
                     CleanupSteps = cleanupSteps,
                     RunApplication = running,
@@ -559,11 +563,14 @@ internal sealed class ApplicationDefinitionPage : WorkspacePage
             {
                 pendingHeaders[section] = true;
                 // Let the control redraw before updating the tab's change marker.
-                Dispatcher.UIThread.Post(() =>
-                {
-                    pendingHeaders[section] = false;
-                    UpdateHeader(section);
-                }, DispatcherPriority.Background);
+                Dispatcher.UIThread.Post(
+                    () =>
+                    {
+                        pendingHeaders[section] = false;
+                        UpdateHeader(section);
+                    },
+                    DispatcherPriority.Background
+                );
             }
         }
 

@@ -26,26 +26,54 @@ public sealed class InteractiveMcpTests
             var store = await CatalogStore.OpenAsync(ManagerSession.DefaultCatalogPath(directory.FullName));
             var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Console", "ProcessYard.TestConsole.exe");
             var launch = new Launch("launch", "Launch", fixture, ["relay"], Shutdown: ShutdownMode.CloseWindow);
-            await store.CommitAsync(_ => new([], [
-                new("relay", "Relay", null, null, [], LaunchStep: launch with { EnableStandardInput = true }),
-                new("disabled", "Disabled", null, null, [], LaunchStep: launch with { Arguments = ["hold", "ignore"] }),
-                new("blocked", "Blocked", null, null, [], LaunchStep: launch with
-                {
-                    Arguments = ["hold", "ignore"],
-                    EnableStandardInput = true
-                })
-            ]));
+            await store.CommitAsync(_ => new(
+                    [],
+                    [
+                        new(
+                            "relay",
+                            "Relay",
+                            null,
+                            null,
+                            [],
+                            LaunchStep: launch with { EnableStandardInput = true }
+                        ),
+                        new(
+                            "disabled",
+                            "Disabled",
+                            null,
+                            null,
+                            [],
+                            LaunchStep: launch with { Arguments = ["hold", "ignore"] }
+                        ),
+                        new(
+                            "blocked",
+                            "Blocked",
+                            null,
+                            null,
+                            [],
+                            LaunchStep: launch with { Arguments = ["hold", "ignore"], EnableStandardInput = true }
+                        )
+                    ]
+                )
+            );
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             var port = ((IPEndPoint)listener.LocalEndpoint).Port;
             listener.Stop();
             var settings = new ManagerSettings(
-                Binding: $"http://127.0.0.1:{port}", Token: Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
+                Binding: $"http://127.0.0.1:{port}",
+                Token: Convert.ToHexString(RandomNumberGenerator.GetBytes(32))
+            );
             await ManagerSettingsStore.SaveAsync(ManagerSession.SettingsPath(directory.FullName), settings);
             await using var session = await ManagerSession.OpenAsync(directory.FullName, new WindowsProcessRunner());
             var log = new McpInteractionLog();
             await using var host = await AutomationHost.StartAsync(
-                session.Catalog, session.Settings, session.Runtime, static () => { }, interactionLog: log);
+                session.Catalog,
+                session.Settings,
+                session.Runtime,
+                static () => { },
+                interactionLog: log
+            );
             using var client = new HttpClient { BaseAddress = new(settings.Binding), Timeout = TimeSpan.FromSeconds(20) };
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", settings.Token);
             client.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/event-stream");
@@ -94,18 +122,24 @@ public sealed class InteractiveMcpTests
             await CallAsync("restart_managed_app", new { id = "blocked", wait = 10 });
             Assert.False(await blockedWrite);
 
-            Assert.All(log.Read().Where(static entry => entry.Tool == "send_app_input"),
-                static entry => Assert.Null(entry.Arguments));
+            Assert.All(
+                log.Read().Where(static entry => entry.Tool == "send_app_input"),
+                static entry => Assert.Null(entry.Arguments)
+            );
 
             async Task<JsonElement> CallAsync(string name, object arguments)
             {
-                using var response = await client.PostAsJsonAsync("/mcp", new
-                {
-                    jsonrpc = "2.0",
-                    id = Interlocked.Increment(ref requestId),
-                    method = "tools/call",
-                    @params = new { name, arguments }
-                }, RequestJson);
+                using var response = await client.PostAsJsonAsync(
+                    "/mcp",
+                    new
+                    {
+                        jsonrpc = "2.0",
+                        id = Interlocked.Increment(ref requestId),
+                        method = "tools/call",
+                        @params = new { name, arguments }
+                    },
+                    RequestJson
+                );
                 response.EnsureSuccessStatusCode();
                 var body = await response.Content.ReadAsStringAsync();
                 if (response.Content.Headers.ContentType?.MediaType == "text/event-stream")

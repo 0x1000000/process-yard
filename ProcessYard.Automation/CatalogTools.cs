@@ -267,10 +267,7 @@ internal static partial class CatalogTools
     public static CatalogObservation? Get(ManagedApplications applications, string? id)
         => applications.Get(id) is { } row ? Observe(row, applications) : null;
 
-    private static string? LoggedArguments(
-        string tool,
-        IDictionary<string, JsonElement>? arguments,
-        JsonNode? rawArguments)
+    private static string? LoggedArguments(string tool, IDictionary<string, JsonElement>? arguments, JsonNode? rawArguments)
     {
         if (tool is not (RuntimeTools.StartTool or RuntimeTools.RestartTool))
         {

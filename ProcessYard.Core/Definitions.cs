@@ -28,6 +28,9 @@ public sealed record Group(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [JsonConverter(typeof(GroupEnvironmentJsonConverter))]
     public ImmutableDictionary<string, string>? Environment { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AutoStart { get; init; }
 }
 
 public sealed record Entry(
@@ -44,7 +47,11 @@ public sealed record Entry(
     bool WatchLog = false,
     LogWatch? LogWatch = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    ImmutableArray<Preparation> CleanupSteps = default);
+    ImmutableArray<Preparation> CleanupSteps = default)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AutoStart { get; init; }
+}
 
 public sealed record Preparation(
     string Id,

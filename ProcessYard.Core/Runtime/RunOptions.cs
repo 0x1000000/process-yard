@@ -2,9 +2,7 @@ using System.Collections.Immutable;
 
 namespace ProcessYard.Core.Runtime;
 
-internal sealed record RunOptions(
-    ImmutableDictionary<string, string> Environment,
-    ImmutableArray<string> AdditionalArguments)
+internal sealed record RunOptions(ImmutableDictionary<string, string> Environment, ImmutableArray<string> AdditionalArguments)
 {
     internal string? Validate(Entry target)
     {
