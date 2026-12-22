@@ -74,11 +74,11 @@ public sealed class WindowsProcessRunnerTests
         var runner = new WindowsProcessRunner();
 
         Assert.Equal(17, await runner.PrepareAsync(step, (stream, line) => output.Enqueue((stream, line)), deadline.Token));
-        Assert.Equal((OutputStream.Manager, "failed once"), Assert.Single(output, static line => line.Item2 == "failed once"));
+        Assert.Equal((OutputStream.Stderr, "failed once"), Assert.Single(output, static line => line.Item2 == "failed once"));
     }
 
     [Fact]
-    public async Task PreparationSyntaxErrorProducesManagerOutput()
+    public async Task PreparationSyntaxErrorProducesStderrOutput()
     {
         var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         var locator = new PowerShellLocator(static () => [], new WindowsProcessRunner().ProbePowerShellAsync, shell);
@@ -88,7 +88,7 @@ public sealed class WindowsProcessRunnerTests
         var runner = new WindowsProcessRunner(null, locator);
 
         Assert.Equal(1, await runner.PrepareAsync(step, (stream, text) => output.Enqueue((stream, text)), deadline.Token));
-        Assert.All(output, static line => Assert.Equal(OutputStream.Manager, line.Stream));
+        Assert.All(output, static line => Assert.Equal(OutputStream.Stderr, line.Stream));
         Assert.Contains(output, static line => line.Text.Contains("IfStatementMissingCondition", StringComparison.Ordinal));
     }
 
@@ -161,7 +161,7 @@ public sealed class WindowsProcessRunnerTests
         Assert.Equal(0, exitCode);
         const string expected = "\u001b[32m\u221a Building...\u001b[0m";
         Assert.Equal(
-            [(OutputStream.Stdout, expected), (OutputStream.Manager, expected)],
+            [(OutputStream.Stdout, expected), (OutputStream.Stderr, expected)],
             lines.Where(line => line.Text == expected).OrderBy(static line => line.Stream).ToArray()
         );
     }

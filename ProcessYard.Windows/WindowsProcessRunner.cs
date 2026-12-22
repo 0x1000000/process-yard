@@ -99,13 +99,12 @@ public sealed class WindowsProcessRunner : IProcessRunner
                 }
 
                 return await this.RunAsync(
-                    start,
-                    ShutdownMode.CtrlBreak,
-                    static (_, _) => { },
-                    output,
-                    cancellationToken,
-                    reduceElevation,
-                    errorStream: OutputStream.Manager
+                    start: start,
+                    shutdown: ShutdownMode.CtrlBreak,
+                    started: static (_, _) => { },
+                    output: output,
+                    cancellationToken: cancellationToken,
+                    reduceElevation: reduceElevation
                 );
             }
             catch (Win32Exception exception) when (selection.Next is { } next &&
@@ -348,7 +347,6 @@ public sealed class WindowsProcessRunner : IProcessRunner
         CancellationToken cancellationToken,
         bool reduceElevation,
         bool batch = false,
-        OutputStream errorStream = OutputStream.Stderr,
         bool gracefulCancellation = true,
         bool enableStandardInput = false,
         string? exitCommand = null)
@@ -392,7 +390,7 @@ public sealed class WindowsProcessRunner : IProcessRunner
         {
             started(process.Id, enableStandardInput && inputWriter is not null ? inputWriter.WriteLineAsync : null);
             stdout = Task.Run(() => DrainAsync(outputReader, OutputStream.Stdout));
-            stderr = Task.Run(() => DrainAsync(errorReader, errorStream));
+            stderr = Task.Run(() => DrainAsync(errorReader, OutputStream.Stderr));
             await exited.WaitAsync(cancellationToken);
             job.Dispose();
             await Task.WhenAll(stdout, stderr).WaitAsync(cancellationToken);
